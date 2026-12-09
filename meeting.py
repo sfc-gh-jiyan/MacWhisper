@@ -83,6 +83,7 @@ class MeetingSession:
         on_engine_recovered=None,
         engine_ready=None,
         vad_factory: callable | None = None,
+        on_remote_silent: callable | None = None,
     ):
         """processor_factory() builds the live processor (default: a Qwen3
         QwenSegmentProcessor over `backend`).
@@ -95,7 +96,9 @@ class MeetingSession:
         anything still missing. engine_ready() -> bool (optional) reports
         whether the engine has loaded; if not, the meeting starts buffering.
         vad_factory() (optional) builds the Remote track's own VAD in dual
-        channel (Silero is stateful: never share one between tracks)."""
+        channel (Silero is stateful: never share one between tracks).
+        on_remote_silent() (optional) is called once if the system-audio helper
+        reports only zeros (Screen & System Audio Recording is off)."""
         self.backend = backend
         self._processor_factory = processor_factory
         self._on_engine_failed = on_engine_failed
@@ -136,7 +139,7 @@ class MeetingSession:
             self._audio_source = audio_source
         elif capture_system_audio:
             mic = MicrophoneSource(sample_rate=SAMPLE_RATE)
-            sys_audio = SystemAudioSource(sample_rate=SAMPLE_RATE)
+            sys_audio = SystemAudioSource(sample_rate=SAMPLE_RATE, on_silent=on_remote_silent)
             if sys_audio.available:
                 # Dual-channel: keep sources separate for overlap priority
                 self._dual_channel = True

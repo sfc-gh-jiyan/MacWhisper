@@ -16,7 +16,7 @@ A lightweight macOS menu bar app for dictation and meeting transcripts, powered 
 - **Self-correction** — a vocabulary of your terms (sent to Qwen3 as hotwords), correction rules, teach by voice (⇧ + Push to Talk), daily vocabulary learning with a local LLM, **Review Suggestions…**
 - **Optional AI style** — a local LLM can fix typos, smooth the text, tidy the format, or apply your own rules (`make llm-setup`)
 - **Never lose a dictation** — failed pastes are reported and **Copy Last Transcript** restores the newest dictation
-- **Permission setup** — step-by-step dialogs for Microphone, Accessibility and Input Monitoring (at startup when one is missing, or menu → **Permissions…**)
+- **Permission setup** — step-by-step dialogs for Microphone, Accessibility and Input Monitoring (at startup when one is missing, or menu → **Permissions…**, which also offers the optional Screen & System Audio Recording for Meeting Mode)
 - **Menu bar status** — 🎙 Ready / 🔴 Recording / 💬 Transcribing
 - **Customizable shortcuts** — defaults: hold Right ⌥ to talk, `⌃⌥M` or `⌃⇧F8` meeting, `⌃⇧M` model, `⌃⇧S` live subtitles; change any of them in **Settings…**
 - **Settings window** — every option on one page (menu bar → Settings…, `⌘,`)
@@ -112,16 +112,16 @@ MacWhisper needs three macOS permissions for Push to Talk, and a fourth for Meet
 | **Microphone** | Microphone | Recording your voice | Nothing is recorded |
 | **Accessibility** | Accessibility | Pasting the text into the app you are typing in | Text is not pasted |
 | **Input Monitoring** | Input Monitoring | Detecting Right ⌥ and the other shortcuts | Holding Right ⌥ does nothing |
-| **Screen & System Audio Recording** (Meeting Mode only) | Screen & System Audio Recording (older macOS: Screen Recording) | Recording the other people in a meeting (system audio) | The helper gets silence; no Remote lines |
+| **Screen & System Audio Recording** (Meeting Mode only) | Screen & System Audio Recording (older macOS: Screen Recording) | Recording the other people in a meeting (system audio) | Hold-to-record is not affected. Meeting Mode records your microphone only and explains why when it starts; if the helper still gets only silence, a notification says so. Restart MacWhisper after turning it on |
 
 ### The setup dialogs
 
-At launch, MacWhisper checks the three required permissions. If one is missing, a step-by-step setup opens by itself. You can open it any time from the menu bar: **Permissions…**. For each permission:
+At launch, MacWhisper checks the three required permissions. If one is missing, a step-by-step setup opens by itself. Screen & System Audio Recording is optional and never opens the setup at launch; you are told about it when you start a meeting without it. You can open the setup any time from the menu bar: **Permissions…** — there it also lists Screen & System Audio Recording, marked optional (Meeting Mode only). For each permission:
 
 1. It explains why it is needed. Click **Allow** (macOS shows its own prompt) or **Open Settings** (opens the right System Settings page). **Skip** moves on.
 2. In System Settings, turn on **MacWhisper**.
 3. If it is still off, the dialog offers **Check Again**, **Open Settings** and **Skip**.
-4. At the end, if you just granted Accessibility or Input Monitoring, click **Restart Now**: macOS applies those two to a running app only after it restarts.
+4. At the end, if you just granted Accessibility, Input Monitoring or Screen & System Audio Recording, click **Restart Now**: macOS applies those to a running app only after it restarts.
 
 To do it by hand: for Accessibility and Input Monitoring, click **+**, choose `MacWhisper` in `/Applications`, then turn it on.
 

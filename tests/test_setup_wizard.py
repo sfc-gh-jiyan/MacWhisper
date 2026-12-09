@@ -25,7 +25,9 @@ class FakePerms:
             if left <= 0:
                 self.statuses[key] = p.GRANTED
             self.grant_after[key] = left - 1
-        return self.statuses[key]
+        return self.statuses.get(key, p.GRANTED)      # unlisted: granted
+
+    get = staticmethod(p.get)
 
     def request(self, key):
         self.requested.append(key)
@@ -136,3 +138,36 @@ def test_startup_with_everything_granted_shows_nothing():
     perms = FakePerms({k: p.GRANTED for k in ALL_MISSING})
     _, ui = _run(perms, [], can_restart=True)
     assert ui.shown == []
+
+
+def test_startup_never_asks_for_optional_screen_audio():
+    perms = FakePerms({**{k: p.GRANTED for k in ALL_MISSING}, "screen_audio": p.DENIED})
+    _, ui = _run(perms, [], can_restart=True)
+    assert ui.shown == []
+
+
+def test_from_menu_lists_all_four_with_screen_audio_optional():
+    perms = FakePerms({**ALL_MISSING, "screen_audio": p.DENIED})
+    result, ui = _run(perms, ["Skip"] * 4, can_restart=True, from_menu=True)
+    titles = [s[0] for s in ui.shown]
+    assert titles[0] == "Step 1 of 4: Microphone"
+    assert titles[3] == ("Step 4 of 4: Screen & System Audio Recording "
+                         "(optional, Meeting Mode only)")
+    assert "Hold-to-record works without it" in ui.shown[3][1]
+    assert result.skipped[-1] == "screen_audio"
+
+
+def test_granting_screen_audio_offers_restart():
+    perms = FakePerms({"screen_audio": p.DENIED}, grant_after={"screen_audio": 0})
+    result, _ = _run(perms, ["Open Settings", "Restart Now"], can_restart=True, from_menu=True)
+    assert result.granted == ["screen_audio"] and result.restart is True
+
+
+def test_explain_screen_audio_open_settings_or_continue():
+    perms = FakePerms({"screen_audio": p.DENIED})
+    ui = FakeUI(["Open Settings"])
+    assert w.explain_screen_audio(ui, perms=perms) is True
+    assert perms.opened == ["screen_audio"] and "restart" in ui.shown[0][1]
+    perms = FakePerms({"screen_audio": p.DENIED})
+    assert w.explain_screen_audio(FakeUI(["Continue"]), perms=perms) is False
+    assert perms.opened == []

@@ -1121,3 +1121,27 @@ class TestOverlayLabels:
         assert "Mic: " not in u, f"'Mic:' must not appear in single-channel unconfirmed: {u!r}"
         assert c == "hello world", f"Single-channel confirmed must be verbatim; got: {c!r}"
         assert u == "unconfirmed text", f"Single-channel unconfirmed must be verbatim; got: {u!r}"
+
+
+def test_system_audio_silent_warning_fires_once():
+    calls = []
+    src = SystemAudioSource(helper_path="/nonexistent", on_silent=lambda: calls.append(1))
+    src._handle_stderr_line("Started capture")
+    src._handle_stderr_line("WARNING: This usually means Screen Recording permission is not granted.")
+    src._handle_stderr_line("WARNING: This usually means Screen Recording permission is not granted.")
+    assert calls == [1]
+
+
+def test_meeting_passes_on_remote_silent_to_system_audio(monkeypatch):
+    import meeting
+    seen = {}
+
+    class FakeSys:
+        def __init__(self, **kw):
+            seen.update(kw)
+            self.available = True
+    monkeypatch.setattr(meeting, "SystemAudioSource", FakeSys)
+    monkeypatch.setattr(meeting, "MicrophoneSource", lambda **kw: object())
+    cb = lambda: None  # noqa: E731
+    meeting.MeetingSession(backend=None, capture_system_audio=True, on_remote_silent=cb)
+    assert seen["on_silent"] is cb

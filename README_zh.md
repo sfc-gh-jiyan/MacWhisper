@@ -16,7 +16,7 @@
 - **自动纠错** — 你的术语词表（作为热词发给 Qwen3）、纠错规则、语音教学（⇧ + Push to Talk）、用本地 LLM 每日学习新词、**Review Suggestions…**
 - **可选 AI 润色** — 本地 LLM 可以改错字、让文字更通顺、整理格式，或按你的自定义规则处理（`make llm-setup`）
 - **听写不丢失** — 粘贴失败会提示，**Copy Last Transcript** 可恢复最新一条听写
-- **权限设置向导** — 逐步引导开启麦克风、辅助功能、输入监控（缺权限时启动即弹出，或菜单 → **Permissions…**）
+- **权限设置向导** — 逐步引导开启麦克风、辅助功能、输入监控（缺权限时启动即弹出，或菜单 → **Permissions…**；菜单里还会列出 Meeting Mode 用的可选权限 Screen & System Audio Recording）
 - **菜单栏状态** — 🎙 就绪 / 🔴 录音中 / 💬 转录中
 - **快捷键可自定义** — 默认：按住右 ⌥ 说话，`⌃⌥M` 或 `⌃⇧F8` 会议，`⌃⇧M` 切换模型，`⌃⇧S` 实时字幕；都可以在 **Settings…** 里修改
 - **设置窗口** — 所有选项在一页里（菜单栏 → Settings…，`⌘,`）
@@ -112,16 +112,16 @@ Push to Talk 需要三项 macOS 权限，Meeting Mode 还需要第四项。都�
 | **Microphone** | Microphone | 录你的声音 | 什么都录不到 |
 | **Accessibility** | Accessibility | 把文字粘贴到你正在输入的 App | 文字不会被粘贴 |
 | **Input Monitoring** | Input Monitoring | 识别右 ⌥ 和其他快捷键 | 按住右 ⌥ 没有反应 |
-| **Screen & System Audio Recording**（仅 Meeting Mode） | Screen & System Audio Recording（旧版 macOS：Screen Recording） | 录下会议中其他人的声音（系统音频） | 辅助程序只收到静音；没有 Remote 行 |
+| **Screen & System Audio Recording**（仅 Meeting Mode） | Screen & System Audio Recording（旧版 macOS：Screen Recording） | 录下会议中其他人的声音（系统音频） | 不影响按住说话。Meeting Mode 只录你的麦克风，开始时会说明原因；如果辅助程序仍只收到静音，会弹出通知提醒。打开后需重启 MacWhisper |
 
 ### 设置引导
 
-启动时 MacWhisper 会检查三项必需权限。缺少任何一项，逐步设置引导会自动打开。也可以随时从菜单栏打开：**Permissions…**。每一项权限：
+启动时 MacWhisper 会检查三项必需权限。缺少任何一项，逐步设置引导会自动打开。Screen & System Audio Recording 是可选的，启动时不会因为它打开设置引导；没有它时开始会议会提示你。也可以随时从菜单栏打开：**Permissions…**——那里也会列出 Screen & System Audio Recording，标为可选（仅 Meeting Mode）。每一项权限：
 
 1. 先说明为什么需要。点击 **Allow**（macOS 弹出自己的授权提示）或 **Open Settings**（打开对应的 System Settings 页面）。**Skip** 跳过。
 2. 在 System Settings 里打开 **MacWhisper**。
 3. 如果仍未打开，对话框会提供 **Check Again**、**Open Settings** 和 **Skip**。
-4. 最后，如果刚授予了 Accessibility 或 Input Monitoring，点击 **Restart Now**：macOS 只有在 App 重启后才对正在运行的 App 应用这两项权限。
+4. 最后，如果刚授予了 Accessibility、Input Monitoring 或 Screen & System Audio Recording，点击 **Restart Now**：macOS 只有在 App 重启后才对正在运行的 App 应用这些权限。
 
 手动设置：Accessibility 和 Input Monitoring 点击 **+**，选择 `/Applications` 中的 `MacWhisper`，再打开开关。
 

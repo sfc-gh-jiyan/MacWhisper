@@ -1236,7 +1236,8 @@ class TranscriberApp(rumps.App):
             max_buffer_s=MAX_BUFFER_S,
             language=None,
             on_update=self._meeting_overlay_update,
-            capture_system_audio=True,
+            capture_system_audio=self._screen_audio_ok(),
+            on_remote_silent=self._on_remote_silent,
             save_audio=self.save_meeting_audio,
             **self._meeting_live_engine(),
         )
@@ -1250,6 +1251,35 @@ class TranscriberApp(rumps.App):
         self.item_meeting.title = "✅ Meeting Mode: Recording"
         self._set_status("Meeting recording...")
         print("[INFO] Meeting Mode started")
+
+    def _screen_audio_ok(self) -> bool:
+        """False only when Screen & System Audio Recording is definitely off:
+        then the meeting runs Mic-only and the user is told why (once per run).
+        UNKNOWN tries the Remote channel anyway."""
+        state = permissions.status("screen_audio")
+        if state == permissions.GRANTED:
+            return True
+        if state == permissions.UNKNOWN:
+            logger.warning("Screen & System Audio Recording status unknown — trying the Remote channel anyway")
+            return True
+        logger.warning("Screen & System Audio Recording is %s — Meeting Mode records the Mic only", state)
+        if not getattr(self, "_screen_audio_explained", False):
+            self._screen_audio_explained = True
+            AppHelper.callAfter(self._explain_screen_audio)
+        return False
+
+    def _explain_screen_audio(self) -> None:
+        """Main thread: why Remote is missing, with a button to System Settings."""
+        try:
+            setup_wizard.explain_screen_audio(setup_wizard.AlertUI())
+        except Exception as e:
+            logger.warning("Screen audio explanation failed: %s", e)
+
+    def _on_remote_silent(self) -> None:
+        """Helper thread: the Remote channel only gets zeros (once per meeting)."""
+        self._notify("MacWhisper — Remote audio is silent",
+                     "Check Screen & System Audio Recording",
+                     "System Settings → Privacy & Security, then restart MacWhisper")
 
     def _meeting_live_engine(self) -> dict:
         """MeetingSession kwargs for live subtitles: Qwen3 only.
@@ -1549,7 +1579,9 @@ class TranscriberApp(rumps.App):
         logger.warning("Permissions (pid %d, %s): accessibility=%s input_monitoring=%s",
                        os.getpid(), sys.executable, status["accessibility"],
                        status["input_monitoring"])
-        statuses = {perm.key: permissions.status(perm.key) for perm in permissions.PERMISSIONS}
+        # Optional ones (Screen & System Audio Recording) never open the setup at startup
+        statuses = {perm.key: permissions.status(perm.key)
+                    for perm in permissions.PERMISSIONS if perm.required}
         unknown = [k for k, v in statuses.items() if v == permissions.UNKNOWN]
         if unknown:
             logger.warning("Could not check permissions %s — not opening the setup for them", unknown)

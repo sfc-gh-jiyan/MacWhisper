@@ -2356,8 +2356,10 @@ def test_check_permissions_logs_status_and_warns_input_monitoring(monkeypatch, c
 
 # ── Meeting live subtitles on Qwen3 (v0.7.3) ──────────────────
 
-def _start_meeting_capturing(monkeypatch, qwen_ok):
+def _start_meeting_capturing(monkeypatch, qwen_ok, screen_audio=None):
     import app
+    monkeypatch.setattr(app.permissions, "status",
+                        lambda k: screen_audio or app.permissions.GRANTED)
     inst = _meeting_app(meeting_subtitles=False)
     inst.recording = False
     inst._vad = MagicMock()
@@ -2403,6 +2405,53 @@ def test_meeting_uses_qwen_even_while_it_is_loading(monkeypatch):
     inst, kw = _start_meeting_capturing(monkeypatch, qwen_ok=False)
     assert isinstance(kw["processor_factory"](), qwen_meeting.QwenSegmentProcessor)
     assert kw["engine_ready"]() is False
+
+
+def test_meeting_with_screen_audio_granted_records_both_channels(monkeypatch):
+    _, kw = _start_meeting_capturing(monkeypatch, qwen_ok=True)
+    assert kw["capture_system_audio"] is True
+
+
+def test_meeting_with_screen_audio_denied_is_mic_only_and_explained_once(monkeypatch, caplog):
+    import logging
+    import app
+    queued = []
+    monkeypatch.setattr(app.AppHelper, "callAfter", lambda fn, *a: queued.append(fn))
+    with caplog.at_level(logging.WARNING):
+        inst, kw = _start_meeting_capturing(monkeypatch, qwen_ok=True,
+                                            screen_audio=app.permissions.DENIED)
+    assert kw["capture_system_audio"] is False                  # meeting still starts
+    assert inst._meeting_session.is_recording
+    assert queued == [inst._explain_screen_audio]
+    assert "records the Mic only" in caplog.text
+    assert inst._screen_audio_ok() is False and queued == [inst._explain_screen_audio]
+
+
+def test_meeting_with_screen_audio_unknown_tries_remote_anyway(monkeypatch, caplog):
+    import logging
+    import app
+    queued = []
+    monkeypatch.setattr(app.AppHelper, "callAfter", lambda fn, *a: queued.append(fn))
+    with caplog.at_level(logging.WARNING):
+        _, kw = _start_meeting_capturing(monkeypatch, qwen_ok=True,
+                                         screen_audio=app.permissions.UNKNOWN)
+    assert kw["capture_system_audio"] is True and queued == []
+    assert "status unknown" in caplog.text
+
+
+def test_silent_remote_notifies(monkeypatch):
+    inst, kw = _start_meeting_capturing(monkeypatch, qwen_ok=True)
+    inst._notify = MagicMock()
+    kw["on_remote_silent"]()
+    title, subtitle, _ = inst._notify.call_args.args
+    assert "Remote audio is silent" in title and "Screen & System Audio" in subtitle
+
+
+def test_explain_screen_audio_never_raises(monkeypatch):
+    import app
+    monkeypatch.setattr(app.setup_wizard, "explain_screen_audio",
+                        MagicMock(side_effect=RuntimeError("no AppKit")))
+    _bare_app()._explain_screen_audio()
 
 
 def _correction_app(tmp_path, asr_text):
@@ -3434,6 +3483,23 @@ def test_a_failing_permission_check_does_not_open_the_setup_every_launch(monkeyp
     with caplog.at_level(logging.WARNING):
         inst._check_permissions()
     assert queued == [] and "Could not check permissions ['microphone']" in caplog.text
+
+
+def test_startup_does_not_open_the_setup_for_screen_audio_only(monkeypatch):
+    import app
+    inst = app.TranscriberApp.__new__(app.TranscriberApp)
+    inst._key_event_received = True
+    inst._notify = MagicMock()
+    monkeypatch.setattr(app, "_permission_status",
+                        lambda: {"accessibility": True, "input_monitoring": True})
+    checked = []
+    monkeypatch.setattr(app.permissions, "status", lambda k: checked.append(k) or (
+        app.permissions.DENIED if k == "screen_audio" else app.permissions.GRANTED))
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    queued = []
+    monkeypatch.setattr(app.AppHelper, "callAfter", lambda fn, *a: queued.append(fn))
+    inst._check_permissions()
+    assert queued == [] and "screen_audio" not in checked
 
 
 # ── Mic / Remote final pass (dual channel) ───────────────────

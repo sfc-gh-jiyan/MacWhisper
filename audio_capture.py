@@ -157,6 +157,10 @@ def _find_system_audio_helper() -> str | None:
     return found
 
 
+# Printed by SystemAudioHelper when its first callbacks are all zero
+SILENT_MARKER = "permission is not granted"
+
+
 class SystemAudioSource(AudioSource):
     """Captures system audio via the SystemAudioHelper Swift binary.
 
@@ -171,8 +175,13 @@ class SystemAudioSource(AudioSource):
         sample_rate: int = SAMPLE_RATE,
         blocksize: int = 1024,
         helper_path: str | None = None,
+        on_silent: Callable[[], None] | None = None,
     ):
+        """on_silent() (optional) is called once when the helper reports that
+        all its audio is zero (Screen & System Audio Recording is off)."""
         self.sample_rate = sample_rate
+        self._on_silent = on_silent
+        self._silent_reported = False
         self.blocksize = blocksize
         self._helper_path = helper_path or _find_system_audio_helper()
         self._proc: subprocess.Popen | None = None
@@ -262,9 +271,21 @@ class SystemAudioSource(AudioSource):
                 line = self._proc.stderr.readline()
                 if not line:
                     break
-                logger.debug("helper: %s", line.decode("utf-8", errors="replace").rstrip())
+                self._handle_stderr_line(line.decode("utf-8", errors="replace").rstrip())
         except Exception:
             pass
+
+    def _handle_stderr_line(self, text: str) -> None:
+        logger.debug("helper: %s", text)
+        if SILENT_MARKER in text and not self._silent_reported:
+            self._silent_reported = True
+            logger.warning("System audio is silent — Screen & System Audio Recording "
+                           "is probably off")
+            if self._on_silent is not None:
+                try:
+                    self._on_silent()
+                except Exception as e:
+                    logger.warning("on_silent callback failed: %s", e)
 
 
 class WavFileSource(AudioSource):
