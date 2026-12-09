@@ -2,8 +2,10 @@
 
 Flow per step: explain why → [Allow / Open Settings] or [Skip] → re-check the
 live status; still off → [Check Again] [Open Settings] [Skip]. At the end, a
-restart is offered when Accessibility or Input Monitoring was just granted
-(macOS applies those to a running app only after it restarts).
+restart is offered when Accessibility, Input Monitoring or Screen & System
+Audio Recording was just granted (macOS applies those to a running app only
+after it restarts). Optional permissions (Meeting Mode only) get a step only
+when the setup is opened from the menu, never at startup.
 
 The flow takes a `ui` with ask(title, text, buttons) -> index, so tests can
 click through it without AppKit.
@@ -19,7 +21,7 @@ import permissions
 
 logger = logging.getLogger(__name__)
 
-NEEDS_RESTART = ("accessibility", "input_monitoring")
+NEEDS_RESTART = ("accessibility", "input_monitoring", "screen_audio")
 MIC_PROMPT_WAIT_S = 30.0       # how long the macOS microphone prompt may stay open
 POLL_S = 0.5
 
@@ -34,7 +36,8 @@ class Result:
 def run(ui, *, perms=permissions, can_restart: bool, from_menu: bool = False,
         sleep=time.sleep) -> Result:
     result = Result()
-    todo = [perm for perm in perms.PERMISSIONS if perms.status(perm.key) != perms.GRANTED]
+    todo = [perm for perm in perms.PERMISSIONS
+            if (perm.required or from_menu) and perms.status(perm.key) != perms.GRANTED]
     logger.info("Permission setup: missing %s (from_menu=%s)", [x.key for x in todo], from_menu)
     if not todo:
         if from_menu:
@@ -43,6 +46,8 @@ def run(ui, *, perms=permissions, can_restart: bool, from_menu: bool = False,
 
     for n, perm in enumerate(todo, 1):
         title = f"Step {n} of {len(todo)}: {perm.name}"
+        if not perm.required:
+            title += " (optional, Meeting Mode only)"
         if _step(ui, perms, perm, title, sleep):
             result.granted.append(perm.key)
         else:
@@ -51,7 +56,7 @@ def run(ui, *, perms=permissions, can_restart: bool, from_menu: bool = False,
     if any(key in NEEDS_RESTART for key in result.granted):
         if can_restart:
             choice = ui.ask("Restart MacWhisper to apply",
-                            "macOS applies Accessibility and Input Monitoring after "
+                            "macOS applies the new permissions after "
                             "MacWhisper restarts. It takes a few seconds.",
                             ["Restart Now", "Later"])
             result.restart = choice == 0
@@ -61,6 +66,25 @@ def run(ui, *, perms=permissions, can_restart: bool, from_menu: bool = False,
     logger.info("Permission setup done: granted=%s skipped=%s restart=%s",
                 result.granted, result.skipped, result.restart)
     return result
+
+
+def explain_screen_audio(ui, *, perms=permissions) -> bool:
+    """Meeting Mode without Screen & System Audio Recording: explain, offer Settings.
+
+    The meeting goes on with the microphone only. True if Settings was opened."""
+    perm = perms.get("screen_audio")
+    choice = ui.ask("Meeting Mode: microphone only",
+                    f"{perm.name} is off, so MacWhisper cannot hear the other side of "
+                    "the call. This meeting records your microphone only.\n\n"
+                    f"To add it: System Settings → Privacy & Security → {perm.name}, "
+                    "turn on MacWhisper, then restart MacWhisper.",
+                    ["Open Settings", "Continue"])
+    if choice != 0:
+        logger.info("Screen audio explanation: continue without it")
+        return False
+    perms.request(perm.key)                           # adds MacWhisper to the list
+    perms.open_settings(perm.key)
+    return True
 
 
 def _step(ui, perms, perm, title, sleep) -> bool:

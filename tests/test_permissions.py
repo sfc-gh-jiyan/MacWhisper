@@ -10,8 +10,8 @@ import permissions as p
 @pytest.fixture
 def fake_os(monkeypatch):
     """Fake macOS: every permission missing until a test grants it."""
-    state = {"mic": 0, "ax": False, "im": False}
-    calls = {"opened": [], "mic_request": 0, "ax_prompt": 0, "im_request": 0}
+    state = {"mic": 0, "ax": False, "im": False, "sc": False}
+    calls = {"opened": [], "mic_request": 0, "ax_prompt": 0, "im_request": 0, "sc_request": 0}
 
     class Device:
         @staticmethod
@@ -30,12 +30,19 @@ def fake_os(monkeypatch):
     monkeypatch.setattr(p, "_im_preflight", lambda: state["im"])
     monkeypatch.setattr(p, "_im_request", lambda: calls.__setitem__(
         "im_request", calls["im_request"] + 1))
+    monkeypatch.setattr(p, "_sc_preflight", lambda: state["sc"])
+    monkeypatch.setattr(p, "_sc_request", lambda: calls.__setitem__(
+        "sc_request", calls["sc_request"] + 1))
     monkeypatch.setattr(p, "_open_url", lambda url: calls["opened"].append(url) or True)
     return state, calls
 
 
-def test_the_three_required_permissions_in_order():
-    assert [x.key for x in p.PERMISSIONS] == ["microphone", "accessibility", "input_monitoring"]
+def test_the_three_required_permissions_and_optional_screen_audio_in_order():
+    assert [x.key for x in p.PERMISSIONS] == ["microphone", "accessibility", "input_monitoring",
+                                              "screen_audio"]
+    assert [x.required for x in p.PERMISSIONS] == [True, True, True, False]
+    assert p.get("screen_audio").pane.endswith("Privacy_ScreenCapture")
+    assert "Meeting Mode" in p.get("screen_audio").why
     for perm in p.PERMISSIONS:
         assert perm.name and perm.why and perm.pane.startswith("x-apple.systempreferences:")
 
@@ -63,7 +70,8 @@ def test_a_failing_check_is_unknown_never_assumed_granted(monkeypatch):
     monkeypatch.setattr(p, "_capture_device", boom)
     monkeypatch.setattr(p, "_ax_trusted", boom)
     monkeypatch.setattr(p, "_im_preflight", boom)
-    for key in ("microphone", "accessibility", "input_monitoring"):
+    monkeypatch.setattr(p, "_sc_preflight", boom)
+    for key in ("microphone", "accessibility", "input_monitoring", "screen_audio"):
         assert p.status(key) == p.UNKNOWN
 
 
@@ -78,6 +86,23 @@ def test_missing_lists_only_what_is_not_granted(fake_os):
 def test_unknown_counts_as_missing(monkeypatch, fake_os):
     monkeypatch.setattr(p, "status", lambda key: p.UNKNOWN)
     assert len(p.missing()) == 3
+    assert len(p.missing(include_optional=True)) == 4
+
+
+def test_screen_audio_status_and_request(fake_os):
+    state, calls = fake_os
+    assert p.status("screen_audio") == p.DENIED
+    state["sc"] = True
+    assert p.status("screen_audio") == p.GRANTED
+    p.request("screen_audio")
+    assert calls["sc_request"] == 1
+
+
+def test_missing_ignores_optional_screen_audio_unless_asked(fake_os):
+    state, _ = fake_os
+    state.update(mic=3, ax=True, im=True)
+    assert p.missing() == []
+    assert [x.key for x in p.missing(include_optional=True)] == ["screen_audio"]
 
 
 def test_requests_use_the_system_prompts(fake_os):

@@ -1,4 +1,7 @@
-"""The three permissions Push to Talk needs, checked without side effects.
+"""The permissions MacWhisper needs, checked without side effects.
+
+Three are required for Push to Talk; Screen & System Audio Recording is
+optional (Meeting Mode only: the Remote channel) and never nags at startup.
 
 Microphone status comes from AVFoundation (never by opening a stream: that is
 the call that hung on 2026-10-29 and 2026-11-06). A check that fails reports
@@ -28,6 +31,7 @@ class Permission:
     name: str
     why: str
     pane: str
+    required: bool = True
 
 
 PERMISSIONS = (
@@ -40,6 +44,10 @@ PERMISSIONS = (
     Permission("input_monitoring", "Input Monitoring",
                "Needed to detect the Right Option key and your other shortcuts.",
                _PRIVACY + "ListenEvent"),
+    Permission("screen_audio", "Screen & System Audio Recording",
+               "Only for Meeting Mode: hears the other side of a call. "
+               "Hold-to-record works without it.",
+               _PRIVACY + "ScreenCapture", required=False),
 )
 _BY_KEY = {perm.key: perm for perm in PERMISSIONS}
 
@@ -79,6 +87,16 @@ def _im_request() -> None:
     Quartz.CGRequestListenEventAccess()
 
 
+def _sc_preflight() -> bool:
+    import Quartz
+    return bool(Quartz.CGPreflightScreenCaptureAccess())
+
+
+def _sc_request() -> None:
+    import Quartz
+    Quartz.CGRequestScreenCaptureAccess()
+
+
 def _open_url(url: str) -> bool:
     from AppKit import NSWorkspace
     from Foundation import NSURL
@@ -96,6 +114,8 @@ def status(key: str) -> str:
             result = GRANTED if _ax_trusted() else DENIED
         elif key == "input_monitoring":
             result = GRANTED if _im_preflight() else DENIED
+        elif key == "screen_audio":
+            result = GRANTED if _sc_preflight() else DENIED
         else:
             raise KeyError(key)
     except Exception as e:
@@ -105,9 +125,10 @@ def status(key: str) -> str:
     return result
 
 
-def missing() -> list[Permission]:
-    """Required permissions not granted (UNKNOWN counts as missing)."""
-    return [perm for perm in PERMISSIONS if status(perm.key) != GRANTED]
+def missing(include_optional: bool = False) -> list[Permission]:
+    """Permissions not granted (UNKNOWN counts as missing); required ones only by default."""
+    return [perm for perm in PERMISSIONS
+            if (perm.required or include_optional) and status(perm.key) != GRANTED]
 
 
 def request(key: str) -> None:
@@ -121,6 +142,8 @@ def request(key: str) -> None:
             _ax_trusted(prompt=True)
         elif key == "input_monitoring":
             _im_request()
+        elif key == "screen_audio":
+            _sc_request()
     except Exception as e:
         logger.warning("Requesting %s failed: %s", key, e)
 
