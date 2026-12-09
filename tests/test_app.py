@@ -3632,3 +3632,80 @@ def test_final_pass_partial_engine_label_names_failed_track(tmp_path, monkeypatc
     inst._meeting_final_pass(s)
     assert engines and "partial" in engines[-1] and "Remote failed" in engines[-1]
     assert "full pass" not in engines[-1]
+
+
+# ── Previous run: crash vs macOS permission relaunch ──
+
+def _crash_setup(monkeypatch, tmp_path, crash_log, before, now):
+    import json
+    import app
+    snap = tmp_path / "last_permissions.json"
+    snap.write_text(json.dumps(before))
+    log = tmp_path / "crash.log"
+    log.write_text(crash_log)
+    monkeypatch.setattr(app, "PERMISSION_SNAPSHOT_PATH", str(snap))
+    monkeypatch.setattr(app, "CRASH_LOG_PATH", str(log))
+    monkeypatch.setattr(app.permissions, "status", lambda k: now.get(k, "granted"))
+    return app, MagicMock(previous_run_crashed=lambda: True)
+
+
+_SESSIONS = ("=" * 60 + "\nMacWhisper session started 2026-12-09T10:00:00 pid=1\n"
+             + "=" * 60 + "\nMacWhisper session started 2026-12-09T10:05:00 pid=2\n")
+
+
+def test_quit_and_reopen_after_a_grant_is_not_reported_as_a_crash(monkeypatch, tmp_path, caplog):
+    import logging
+    app, marker = _crash_setup(monkeypatch, tmp_path, _SESSIONS,
+                               {"screen_audio": "denied"}, {"screen_audio": "granted"})
+    with caplog.at_level(logging.WARNING):
+        assert app._previous_crash_tail(marker) is None
+    assert "ended by macOS (permission change)" in caplog.text
+
+
+def test_a_real_crash_after_a_grant_still_alerts(monkeypatch, tmp_path):
+    fault = _SESSIONS.replace("pid=1\n", "pid=1\nFatal Python error: Segmentation fault\n")
+    app, marker = _crash_setup(monkeypatch, tmp_path, fault,
+                               {"screen_audio": "denied"}, {"screen_audio": "granted"})
+    assert "Segmentation fault" in app._previous_crash_tail(marker)
+
+
+def test_an_unclean_exit_without_a_permission_change_still_alerts(monkeypatch, tmp_path):
+    same = {p.key: "granted" for p in __import__("permissions").PERMISSIONS}
+    app, marker = _crash_setup(monkeypatch, tmp_path, _SESSIONS, same, same)
+    assert app._previous_crash_tail(marker) is not None
+
+
+def test_a_clean_previous_run_saves_the_snapshot_and_reports_nothing(monkeypatch, tmp_path):
+    import json
+    app, _ = _crash_setup(monkeypatch, tmp_path, _SESSIONS, {}, {})
+    marker = MagicMock(previous_run_crashed=lambda: False)
+    assert app._previous_crash_tail(marker) is None
+    saved = json.loads((tmp_path / "last_permissions.json").read_text())
+    assert set(saved) == {p.key for p in app.permissions.PERMISSIONS}
+
+
+def _no_keys_app(monkeypatch, input_monitoring):
+    import app
+    inst = app.TranscriberApp.__new__(app.TranscriberApp)
+    inst._key_event_received = False
+    inst._notify = MagicMock()
+    monkeypatch.setattr(app, "_permission_status",
+                        lambda: {"accessibility": True, "input_monitoring": input_monitoring})
+    monkeypatch.setattr(app.permissions, "status", lambda k: app.permissions.GRANTED)
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(app.AppHelper, "callAfter", lambda fn, *a: None)
+    return inst
+
+
+def test_no_key_events_with_input_monitoring_granted_does_not_warn(monkeypatch, capsys):
+    inst = _no_keys_app(monkeypatch, input_monitoring=True)
+    inst._check_permissions()
+    assert "No key events detected" not in capsys.readouterr().out
+    inst._notify.assert_not_called()
+
+
+def test_no_key_events_when_input_monitoring_unknown_still_warns(monkeypatch, capsys):
+    inst = _no_keys_app(monkeypatch, input_monitoring=None)
+    inst._check_permissions()
+    assert "No key events detected" in capsys.readouterr().out
+    inst._notify.assert_called_once()

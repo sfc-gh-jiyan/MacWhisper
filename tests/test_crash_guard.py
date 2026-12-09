@@ -112,3 +112,58 @@ def test_thread_excepthook_routes_to_reporter():
         threading.excepthook = old
     assert seen and "ZeroDivisionError" in seen[0]
     assert "worker-x" in seen[0]
+
+
+# ── macOS permission relaunch vs real crash ──
+
+_MARKERS_ONLY = (
+    "\n" + "=" * 60 + "\nMacWhisper session started 2026-12-09T10:00:00 pid=1\n"
+    + "=" * 60 + "\nMacWhisper session started 2026-12-09T10:05:00 pid=2\n"
+)
+_FAULT = (
+    "=" * 60 + "\nMacWhisper session started 2026-12-09T10:00:00 pid=1\n"
+    "Fatal Python error: Segmentation fault\n\nThread 0x0001 (most recent call first):\n"
+    + "=" * 60 + "\nMacWhisper session started 2026-12-09T10:05:00 pid=2\n"
+)
+
+
+def test_session_markers_only_is_no_fault_output():
+    assert crash_guard.has_fault_output(_MARKERS_ONLY) is False
+    assert crash_guard.has_fault_output("") is False
+
+
+def test_faulthandler_dump_is_fault_output():
+    assert crash_guard.has_fault_output(_FAULT) is True
+
+
+def test_first_permission_snapshot_is_not_a_change(tmp_path):
+    path = str(tmp_path / "perms.json")
+    assert crash_guard.permissions_changed(path, {"microphone": "granted"}) is False
+    assert crash_guard.permissions_changed(path, {"microphone": "granted"}) is False
+
+
+def test_a_new_grant_is_a_change_and_is_saved(tmp_path):
+    path = str(tmp_path / "perms.json")
+    crash_guard.permissions_changed(path, {"screen_audio": "denied"})
+    assert crash_guard.permissions_changed(path, {"screen_audio": "granted"}) is True
+    assert crash_guard.permissions_changed(path, {"screen_audio": "granted"}) is False
+
+
+def test_unreadable_snapshot_is_not_a_change(tmp_path):
+    path = tmp_path / "perms.json"
+    path.write_text("not json")
+    assert crash_guard.permissions_changed(str(path), {"microphone": "granted"}) is False
+
+
+def test_permission_relaunch_without_fault_is_not_a_crash():
+    assert crash_guard.ended_by_permission_relaunch(_MARKERS_ONLY, True) is True
+
+
+def test_fault_output_or_no_permission_change_stays_a_crash():
+    assert crash_guard.ended_by_permission_relaunch(_FAULT, True) is False
+    assert crash_guard.ended_by_permission_relaunch(_MARKERS_ONLY, False) is False
+
+
+def test_an_older_session_fault_does_not_count():
+    older = "Fatal Python error: Aborted\n" + _MARKERS_ONLY
+    assert crash_guard.has_fault_output(older) is False
