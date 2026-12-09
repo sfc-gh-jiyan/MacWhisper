@@ -1631,7 +1631,12 @@ class TranscriberApp(rumps.App):
             )
 
         time.sleep(8)
-        if not self._key_event_received:
+        if self._key_event_received:
+            return
+        if status["input_monitoring"] is True:
+            # Granted: the user simply pressed no key yet
+            logger.info("No key events in the first 8 s (Input Monitoring granted)")
+        else:
             print("[WARN] No key events detected — Input Monitoring may not be granted")
             print("       → System Settings → Privacy & Security → Input Monitoring")
             self._notify(

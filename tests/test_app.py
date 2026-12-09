@@ -3682,3 +3682,30 @@ def test_a_clean_previous_run_saves_the_snapshot_and_reports_nothing(monkeypatch
     assert app._previous_crash_tail(marker) is None
     saved = json.loads((tmp_path / "last_permissions.json").read_text())
     assert set(saved) == {p.key for p in app.permissions.PERMISSIONS}
+
+
+def _no_keys_app(monkeypatch, input_monitoring):
+    import app
+    inst = app.TranscriberApp.__new__(app.TranscriberApp)
+    inst._key_event_received = False
+    inst._notify = MagicMock()
+    monkeypatch.setattr(app, "_permission_status",
+                        lambda: {"accessibility": True, "input_monitoring": input_monitoring})
+    monkeypatch.setattr(app.permissions, "status", lambda k: app.permissions.GRANTED)
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(app.AppHelper, "callAfter", lambda fn, *a: None)
+    return inst
+
+
+def test_no_key_events_with_input_monitoring_granted_does_not_warn(monkeypatch, capsys):
+    inst = _no_keys_app(monkeypatch, input_monitoring=True)
+    inst._check_permissions()
+    assert "No key events detected" not in capsys.readouterr().out
+    inst._notify.assert_not_called()
+
+
+def test_no_key_events_when_input_monitoring_unknown_still_warns(monkeypatch, capsys):
+    inst = _no_keys_app(monkeypatch, input_monitoring=None)
+    inst._check_permissions()
+    assert "No key events detected" in capsys.readouterr().out
+    inst._notify.assert_called_once()
