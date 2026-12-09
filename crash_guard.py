@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import faulthandler
+import json
 import logging
 import os
 import threading
@@ -47,6 +48,55 @@ def read_tail(path: str, max_lines: int = 40) -> str:
     except OSError:
         return ""
     return "\n".join(lines[-max_lines:])
+
+
+def has_fault_output(tail: str) -> bool:
+    """True if the previous run's part of crash.log holds more than markers.
+
+    The previous run's part lies between the last two session-start lines
+    (the last one is this launch); older sessions do not count.
+    """
+    lines = tail.splitlines()
+    starts = [i for i, line in enumerate(lines)
+              if line.strip().startswith("MacWhisper session started")]
+    if len(starts) >= 2:
+        lines = lines[starts[-2] + 1:starts[-1]]
+    for line in lines:
+        line = line.strip()
+        if not line or set(line) == {"="} or line.startswith("MacWhisper session started"):
+            continue
+        return True
+    return False
+
+
+def permissions_changed(path: str, current: dict) -> bool:
+    """Compare permission statuses with the last launch's, then save current.
+
+    A missing or unreadable snapshot counts as "no change".
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            previous = json.load(f)
+        changed = isinstance(previous, dict) and previous != current
+    except (OSError, ValueError):
+        changed = False
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(current, f)
+    except OSError:
+        logger.warning("Could not save permission snapshot: %s", path, exc_info=True)
+    return changed
+
+
+def ended_by_permission_relaunch(tail: str, permissions_did_change: bool) -> bool:
+    """An unclean exit with no fault output right after a permission change.
+
+    macOS force-quits the app for "Quit & Reopen" after a grant (e.g. Screen &
+    System Audio Recording); that leaves the run marker but is not a crash.
+    """
+    return permissions_did_change and not has_fault_output(tail)
 
 
 def _pid_alive(pid: int) -> bool:

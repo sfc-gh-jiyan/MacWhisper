@@ -140,6 +140,8 @@ LOG_DIR = os.path.join(_DATA_DIR, "logs")
 CRASH_LOG_PATH = os.path.join(LOG_DIR, "crash.log")
 ERROR_REPORT_PATH = os.path.join(LOG_DIR, "error_report.md")
 RUN_MARKER_PATH = os.path.join(_DATA_DIR, ".running")
+# Permission statuses seen at the last launch (tells a macOS relaunch from a crash)
+PERMISSION_SNAPSHOT_PATH = os.path.join(_DATA_DIR, "last_permissions.json")
 INSTANCE_LOCK_PATH = os.path.join(_DATA_DIR, ".instance.lock")
 _INSTANCE_LOCK = None  # held for the whole process (GC would release the lock)
 
@@ -167,6 +169,25 @@ def _permission_status() -> dict:
     """Ask macOS directly — the hotkeys need both, for THIS app identity."""
     return {"accessibility": bool(AXIsProcessTrusted()),
             "input_monitoring": _input_monitoring_granted()}
+
+
+def _previous_crash_tail(marker) -> str | None:
+    """crash.log tail if the last run crashed, else None.
+
+    Also saves this launch's permission statuses. An unclean exit with no
+    fault output right after a permission change is macOS's "Quit & Reopen",
+    not a crash: logged, no alert.
+    """
+    statuses = {perm.key: permissions.status(perm.key) for perm in permissions.PERMISSIONS}
+    changed = crash_guard.permissions_changed(PERMISSION_SNAPSHOT_PATH, statuses)
+    if not marker.previous_run_crashed():
+        return None
+    tail = crash_guard.read_tail(CRASH_LOG_PATH)
+    if crash_guard.ended_by_permission_relaunch(tail, changed):
+        logger.warning("Previous run was ended by macOS (permission change) — not a crash")
+        return None
+    logger.error("Previous MacWhisper run did not exit cleanly; crash.log tail:\n%s", tail)
+    return tail
 
 
 def _notify_already_running() -> None:
@@ -2622,12 +2643,7 @@ if __name__ == "__main__":
     import atexit
     crash_guard.enable_faulthandler(CRASH_LOG_PATH)
     _marker = crash_guard.RunMarker(RUN_MARKER_PATH)
-    if _marker.previous_run_crashed():
-        _PREVIOUS_CRASH_TAIL = crash_guard.read_tail(CRASH_LOG_PATH)
-        logging.getLogger(__name__).error(
-            "Previous MacWhisper run did not exit cleanly; crash.log tail:\n%s",
-            _PREVIOUS_CRASH_TAIL,
-        )
+    _PREVIOUS_CRASH_TAIL = _previous_crash_tail(_marker)
     _marker.create()
     atexit.register(_marker.clear)
 
