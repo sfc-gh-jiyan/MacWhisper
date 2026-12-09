@@ -68,6 +68,14 @@ def _capture_device():
         import objc
         objc.loadBundle("AVFoundation", {},
                         bundle_path="/System/Library/Frameworks/AVFoundation.framework")
+        # loadBundle brings no metadata: describe the completion block
+        # (void (^)(BOOL granted)), or PyObjC refuses the call. Index 3 counts
+        # self and _cmd.
+        objc.registerMetaDataForSelector(
+            b"AVCaptureDevice", b"requestAccessForMediaType:completionHandler:",
+            {"arguments": {3: {"callable": {
+                "retval": {"type": b"v"},
+                "arguments": {0: {"type": b"^v"}, 1: {"type": b"Z"}}}}}})
         _device = objc.lookUpClass("AVCaptureDevice")
     return _device
 

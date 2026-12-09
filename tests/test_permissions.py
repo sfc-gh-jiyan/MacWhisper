@@ -126,3 +126,14 @@ def test_microphone_check_never_opens_an_audio_stream(fake_os, monkeypatch):
     monkeypatch.setattr(sounddevice, "InputStream", MagicMock(side_effect=AssertionError))
     p.status("microphone")
     p.request("microphone")
+
+
+@pytest.mark.skipif(__import__("sys").platform != "darwin", reason="needs AVFoundation")
+def test_real_capture_device_knows_the_completion_handler_is_a_block(monkeypatch):
+    # Without this metadata PyObjC raises "Argument 3 is a block, but no
+    # signature available" and the wizard's microphone prompt never shows.
+    monkeypatch.setattr(p, "_device", None)
+    method = p._capture_device().requestAccessForMediaType_completionHandler_
+    handler = method.__metadata__()["arguments"][3].get("callable")
+    assert handler is not None
+    assert handler["arguments"][1]["type"] == b"Z"
