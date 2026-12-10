@@ -21,7 +21,7 @@
 - **快捷键可自定义** — 默认：按住右 ⌥ 说话，`⌃⌥M` 或 `⌃⇧F8` 会议，`⌃⇧M` 切换模型，`⌃⇧S` 实时字幕；都可以在 **Settings…** 里修改
 - **设置窗口** — 所有选项在一页里（菜单栏 → Settings…，`⌘,`）
 - **设置持久化** — 模型选择和所有开关重启后自动恢复
-- **完全本地** — 全部在 Apple Silicon GPU 上处理，数据不离开你的电脑
+- **完全本地** — 全部在 Apple Silicon GPU 上处理，数据不离开你的电脑（联网只用于下载模型和可选的更新检查，见[更新](#更新)）
 
 ## 系统要求
 
@@ -214,6 +214,19 @@ Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移
 - `collapse_repeats` — 去掉口吃式重复；有意的重复会保留，只把失控的循环（6 次及以上）缩成一次。
 - `paste_style` — `original`，或 AI 风格：`light`、`medium`、`heavy`、`custom`。
 - `meeting_final_pass` — 停止后按轨道重新转录会议（只在内存中）。运行期间 Push to Talk 暂停。
+
+## 更新
+
+菜单栏的 **Check for Updates…** 会向 GitHub 查询最新版本。**Check for Updates Automatically** 打开时（默认打开，同一菜单中的勾选项，保存在 `config.json` 的 `auto_update_check`），MacWhisper 每天检查一次，有新版本时发通知（每个版本只通知一次，录音或会议中不打扰）。
+
+- **发送了什么：** 只有一次 HTTPS GET 请求到 `api.github.com/repos/sfc-gh-jiyan/MacWhisper/releases/latest`。不需要账号，不发送任何用户数据或转录内容。
+- **不会自动安装任何东西。** 更新时运行（提示框会显示你安装目录对应的命令）：
+
+```bash
+cd /path/to/MacWhisper && git pull && bash install.sh
+```
+
+- **关闭：** 取消勾选 **Check for Updates Automatically**。
 
 ## 技术栈
 

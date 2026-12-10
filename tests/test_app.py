@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import time
+from unittest import mock
 from unittest.mock import patch, MagicMock
 
 import numpy as np
@@ -3709,3 +3710,88 @@ def test_no_key_events_when_input_monitoring_unknown_still_warns(monkeypatch, ca
     inst._check_permissions()
     assert "No key events detected" in capsys.readouterr().out
     inst._notify.assert_called_once()
+
+
+# ── Test: Check for Updates ───────────────────────────────────
+
+def _update_app(tmp_config, **attrs):
+    import app
+    inst = app.TranscriberApp.__new__(app.TranscriberApp)
+    inst.auto_update_check = True
+    inst._update_state = {}
+    inst.recording = False
+    inst._meeting_session = None
+    inst._save_config = mock.MagicMock()
+    for k, v in attrs.items():
+        setattr(inst, k, v)
+    return inst
+
+
+def test_auto_update_tick_notifies_once(tmp_config):
+    import app
+    import update_check as uc
+    inst = _update_app(tmp_config)
+    res = uc.CheckResult(uc.UPDATE_AVAILABLE, "9.9.9", "u", "")
+    with mock.patch.object(app.update_check, "check", return_value=res) as chk, \
+         mock.patch.object(app.rumps, "notification") as note:
+        inst._auto_update_tick(now=1000.0)
+        inst._auto_update_tick(now=1000.0 + 90000)   # next day, same version
+    assert chk.call_count == 2
+    assert note.call_count == 1
+    assert inst._update_state == {"last_check": 91000.0, "last_notified": "9.9.9"}
+
+
+def test_auto_update_tick_throttled_disabled_busy(tmp_config):
+    import app
+    with mock.patch.object(app.update_check, "check") as chk:
+        _update_app(tmp_config, _update_state={"last_check": 1000.0})._auto_update_tick(now=2000.0)
+        _update_app(tmp_config, auto_update_check=False)._auto_update_tick(now=1.0)
+        _update_app(tmp_config, recording=True)._auto_update_tick(now=1.0)
+        _update_app(tmp_config, _meeting_session=object())._auto_update_tick(now=1.0)
+    chk.assert_not_called()
+
+
+def test_auto_update_tick_failure_keeps_state(tmp_config):
+    import app
+    import update_check as uc
+    inst = _update_app(tmp_config)
+    with mock.patch.object(app.update_check, "check", return_value=uc.CheckResult(uc.FAILED)), \
+         mock.patch.object(app.rumps, "notification") as note:
+        inst._auto_update_tick(now=5.0)
+    note.assert_not_called()
+    assert inst._update_state == {}
+
+
+def test_show_update_result_paths(tmp_config):
+    import app
+    import update_check as uc
+    inst = _update_app(tmp_config)
+    with mock.patch.object(app.rumps, "alert", return_value=1) as alert:
+        inst._show_update_result(uc.CheckResult(uc.UP_TO_DATE, "0.8.0"))
+        assert "latest version" in alert.call_args.kwargs["message"]
+        inst._show_update_result(uc.CheckResult(uc.FAILED))
+        assert "offline" in alert.call_args.kwargs["message"]
+    avail = uc.CheckResult(uc.UPDATE_AVAILABLE, "9.9.9", "https://github.com/sfc-gh-jiyan/MacWhisper/r", "notes")
+    with mock.patch.object(app.rumps, "alert", return_value=1), \
+         mock.patch.object(app.subprocess, "Popen") as popen:
+        inst._show_update_result(avail)
+    popen.assert_called_once_with(["open", avail.url])
+    with mock.patch.object(app.rumps, "alert", return_value=-1) as alert, \
+         mock.patch.object(app.pyperclip, "copy") as copy:
+        inst._show_update_result(avail)
+    assert "git pull && bash install.sh" in copy.call_args[0][0]
+    assert "9.9.9" in alert.call_args.kwargs["title"]
+
+
+def test_config_save_update_settings(tmp_config):
+    import app
+    inst = app.TranscriberApp.__new__(app.TranscriberApp)
+    for k, v in dict(current_model="m", live_mode=False, save_audio=False, log_level="WARNING",
+                     meeting_subtitles=True, save_meeting_audio=False).items():
+        setattr(inst, k, v)
+    inst.auto_update_check = False
+    inst._update_state = {"last_check": 1.0, "last_notified": "0.9.0"}
+    inst._save_config()
+    saved = json.loads(tmp_config.read_text())
+    assert saved["auto_update_check"] is False
+    assert saved["update_check"] == {"last_check": 1.0, "last_notified": "0.9.0"}

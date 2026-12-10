@@ -94,6 +94,7 @@ if _bundle_icon and os.path.exists(_bundle_icon):
 import numpy as np
 import rumps
 import pyperclip
+import update_check  # noqa: E402
 import sounddevice as sd
 import audio_capture
 from pynput import keyboard
@@ -420,6 +421,8 @@ class TranscriberApp(rumps.App):
             "qwen_tight_spacing": getattr(self, "qwen_tight_spacing", True),
             "meeting_final_pass": getattr(self, "meeting_final_pass", True),
             "shortcuts": getattr(self, "shortcuts", None) or shortcuts.merged({}),
+            "auto_update_check": getattr(self, "auto_update_check", True),
+            "update_check": dict(getattr(self, "_update_state", None) or {}),
         }
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f)
@@ -454,6 +457,10 @@ class TranscriberApp(rumps.App):
         self.meeting_final_pass = cfg.get("meeting_final_pass", True)
         # Keyboard shortcuts (v0.7.1): defaults fill anything missing/invalid
         self.shortcuts = shortcuts.merged(cfg.get("shortcuts"))
+        # Update check (notify only): daily auto-check state lives in config.json
+        self.auto_update_check = cfg.get("auto_update_check", True)
+        state = cfg.get("update_check")
+        self._update_state = dict(state) if isinstance(state, dict) else {}
         self._apply_shortcut_hints()
         # Self-correction: user vocabulary, deterministic rules, learning
         self.correction = correction_flow.CorrectionFlow(
@@ -522,6 +529,8 @@ class TranscriberApp(rumps.App):
         self._miner_lock = threading.Lock()
         threading.Thread(target=self._vocab_miner_scheduler, daemon=True,
                          name="vocab-miner-scheduler").start()
+        threading.Thread(target=self._update_check_scheduler, daemon=True,
+                         name="update-check-scheduler").start()
 
         # Hotkey modifier tracking ({"ctrl", "alt", "shift", "cmd"} held now)
         self._held_mods: set = set()
@@ -648,6 +657,10 @@ class TranscriberApp(rumps.App):
     def _build_menu(self) -> list:
         settings = rumps.MenuItem("Settings…", callback=self._open_settings, key=",")
         report = rumps.MenuItem("Error Report (7 days)…", callback=self._open_error_report)
+        updates = rumps.MenuItem("Check for Updates…", callback=self._check_for_updates)
+        self.item_auto_update = rumps.MenuItem("Check for Updates Automatically",
+                                               callback=self._toggle_auto_update_check)
+        self.item_auto_update.state = 1 if getattr(self, "auto_update_check", True) else 0
         retry = rumps.MenuItem("Retry Last Failed Recording", callback=self._retry_failed_recording)
         copy_last = rumps.MenuItem("Copy Last Transcript", callback=self._copy_last_transcript)
         add_fix = rumps.MenuItem("Add Correction…", callback=self._add_correction_dialog)
@@ -674,6 +687,9 @@ class TranscriberApp(rumps.App):
             copy_last,
             retry,
             report,
+            rumps.separator,
+            updates,
+            self.item_auto_update,
             rumps.separator,
         ]
 
@@ -871,6 +887,78 @@ class TranscriberApp(rumps.App):
         except Exception as e:
             logger.exception("Error report failed")
             rumps.notification("MacWhisper", "Error report failed", str(e))
+
+    # ── Update check (notify only; never downloads or runs code) ──
+
+    UPDATE_FIRST_DELAY_S = 60
+    UPDATE_TICK_S = 3600   # wake hourly; update_check throttles to once per 24 h
+
+    def _check_for_updates(self, _):
+        """Menu: check now in the background, then show the result."""
+        def run():
+            result = update_check.check(__version__)
+            self._on_main(lambda: self._show_update_result(result))
+        threading.Thread(target=run, daemon=True, name="update-check").start()
+
+    def _show_update_result(self, result):
+        if result.status == update_check.UP_TO_DATE:
+            rumps.alert(title="MacWhisper is up to date",
+                        message=f"You're on the latest version (v{__version__}).")
+            return
+        if result.status != update_check.UPDATE_AVAILABLE:
+            rumps.alert(title="Update check failed",
+                        message="Could not check for updates (offline?).")
+            return
+        cmd = update_check.update_command(os.path.dirname(os.path.abspath(__file__)))
+        notes = f"\n\n{result.notes}" if result.notes else ""
+        r = rumps.alert(
+            title=f"MacWhisper v{result.version} is available",
+            message=f"You have v{__version__}.{notes}\n\nTo update, run in Terminal:\n{cmd}",
+            ok="Open Release Page", cancel="Later", other="Copy Command")
+        if r == 1:
+            subprocess.Popen(["open", result.url])
+        elif r == -1:
+            pyperclip.copy(cmd)
+
+    def _toggle_auto_update_check(self, sender):
+        self.auto_update_check = not self.auto_update_check
+        sender.state = 1 if self.auto_update_check else 0
+        self._save_config()
+        logger.info("Automatic update check %s", "enabled" if self.auto_update_check else "disabled")
+
+    def _is_busy(self) -> bool:
+        return bool(getattr(self, "recording", False)
+                    or getattr(self, "_meeting_session", None) is not None)
+
+    def _update_check_scheduler(self):
+        stop = self._hotkey_stop
+        if stop.wait(self.UPDATE_FIRST_DELAY_S):
+            return
+        while True:
+            try:
+                self._auto_update_tick()
+            except Exception:
+                logger.exception("Automatic update check failed")
+            if stop.wait(self.UPDATE_TICK_S):
+                return
+
+    def _auto_update_tick(self, now=None) -> None:
+        """Daily check; notifies once per new version; skipped when off or busy."""
+        if not self.auto_update_check or self._is_busy():
+            return
+        now = time.time() if now is None else now
+        if not update_check.should_auto_check(self._update_state, now):
+            return
+        result = update_check.check(__version__)
+        if result.status == update_check.FAILED:
+            return   # retry on the next tick
+        state = {**self._update_state, "last_check": now}
+        if update_check.should_notify(state, result):
+            state["last_notified"] = result.version
+            rumps.notification("MacWhisper", f"Update available: v{result.version}",
+                               "Menu bar → Check for Updates… for details")
+        self._update_state = state
+        self._save_config()
 
     # ── Settings window ───────────────────────────────────────
 
