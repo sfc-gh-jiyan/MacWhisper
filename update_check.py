@@ -93,7 +93,13 @@ def is_newer(latest: str, current: str) -> bool:
 def notes_excerpt(body: str | None, limit: int = NOTES_MAX) -> str:
     """First lines of the release notes as plain text, at most `limit` chars."""
     lines = []
+    in_code = False
     for raw in (body or "").splitlines():
+        if raw.lstrip().startswith("```"):
+            in_code = not in_code   # code blocks are install commands, not news
+            continue
+        if in_code:
+            continue
         line = re.sub(r"^\s*(#+|[-*+])\s*", "", raw)
         line = re.sub(r"[*_`]", "", line).strip()
         if line:

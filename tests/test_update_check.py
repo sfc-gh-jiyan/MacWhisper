@@ -79,6 +79,11 @@ def test_check_paths():
         assert uc.check("0.9.0").status == uc.UP_TO_DATE
 
 
+def test_notes_excerpt_skips_code_blocks():
+    body = "## v0.9.0\n\n- Fix A\n```bash\ngit pull\nbash install.sh\n```\n- Fix B\n"
+    assert uc.notes_excerpt(body) == "v0.9.0\nFix A\nFix B"
+
+
 def test_notes_excerpt_capped():
     assert len(uc.notes_excerpt("x" * 5000)) <= 400
     assert uc.notes_excerpt(None) == ""
