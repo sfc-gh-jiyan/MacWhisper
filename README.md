@@ -21,7 +21,7 @@ A lightweight macOS menu bar app for dictation and meeting transcripts, powered 
 - **Customizable shortcuts** — defaults: hold Right ⌥ to talk, `⌃⌥M` or `⌃⇧F8` meeting, `⌃⇧M` model, `⌃⇧S` live subtitles; change any of them in **Settings…**
 - **Settings window** — every option on one page (menu bar → Settings…, `⌘,`)
 - **Persistent settings** — Model choice and all toggles survive app restarts
-- **100% local** — All processing on Apple Silicon GPU, no data leaves your machine
+- **100% local** — All processing on Apple Silicon GPU, no data leaves your machine (the only network use is model downloads and an optional update check, see [Updates](#updates))
 
 ## Requirements
 
@@ -214,6 +214,19 @@ Settings are stored in `~/.macwhisper/config.json` (most are also in **Settings�
 - `collapse_repeats` — remove stutter repeats; intentional repeats are kept, only runaway loops (6+ repeats) are trimmed.
 - `paste_style` — `original`, or an AI style: `light`, `medium`, `heavy`, `custom`.
 - `meeting_final_pass` — re-transcribe each meeting track after Stop (in memory only). Push to Talk is paused while it runs.
+
+## Updates
+
+**Check for Updates…** in the menu bar asks GitHub for the latest release. With **Check for Updates Automatically** on (default; a checkmark in the same menu, saved as `auto_update_check` in `config.json`), MacWhisper checks once a day and shows a notification when a new version exists (once per version, never during a recording or meeting).
+
+- **What is sent:** one HTTPS GET to `api.github.com/repos/sfc-gh-jiyan/MacWhisper/releases/latest`. No account, no user data, no transcripts.
+- **Nothing is installed automatically.** To update, run (the alert shows the command for your install folder):
+
+```bash
+cd /path/to/MacWhisper && git pull && bash install.sh
+```
+
+- **Turn it off:** uncheck **Check for Updates Automatically**.
 
 ## Tech Stack
 
