@@ -110,7 +110,7 @@ MacWhisper needs three macOS permissions for Push to Talk, and a fourth for Meet
 | Permission | Section in Privacy & Security | Used for | Without it |
 |---|---|---|---|
 | **Microphone** | Microphone | Recording your voice | Nothing is recorded |
-| **Accessibility** | Accessibility | Pasting the text into the app you are typing in | Text is not pasted |
+| **Accessibility** | Accessibility (macOS 27: **Device Control and Data Access**) | Pasting the text into the app you are typing in | Text is not pasted |
 | **Input Monitoring** | Input Monitoring | Detecting Right ⌥ and the other shortcuts | Holding Right ⌥ does nothing |
 | **Screen & System Audio Recording** (Meeting Mode only) | Screen & System Audio Recording (older macOS: Screen Recording) | Recording the other people in a meeting (system audio) | Hold-to-record is not affected. Meeting Mode records your microphone only and explains why when it starts; if the helper still gets only silence, a notification says so. Restart MacWhisper after turning it on |
 

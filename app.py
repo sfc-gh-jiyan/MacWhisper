@@ -125,6 +125,7 @@ import quit_guard
 import single_instance
 from qwen_backend import QwenBusy, QwenUnavailable
 import permissions
+import permission_guide
 import setup_wizard
 
 logger = logging.getLogger(__name__)
@@ -2126,19 +2127,34 @@ class TranscriberApp(rumps.App):
     # ── Permission setup (main thread) ────────────────────────
 
     def _open_permission_wizard(self, from_menu: bool = False) -> None:
+        """Open the floating permission guide (non-modal; never sleeps here)."""
         if getattr(self, "_wizard_open", False):
             return
         self._wizard_open = True
+        bundle = self._app_bundle_path()
         try:
-            result = setup_wizard.run(setup_wizard.AlertUI(),
-                                      can_restart=self._app_bundle_path() is not None,
-                                      from_menu=from_menu)
+            self._permission_guide = permission_guide.open_guide(
+                from_menu=from_menu, bundle_path=bundle,
+                on_finish=lambda result: self._permission_guide_done(
+                    result, from_menu=from_menu, can_restart=bundle is not None))
+            if self._permission_guide.finished:      # nothing was missing
+                self._permission_guide = None
+        except Exception as e:
+            self._wizard_open = False
+            self._reporter.report("the permission setup", e)
+
+    def _permission_guide_done(self, result, *, from_menu: bool, can_restart: bool) -> None:
+        self._wizard_open = False
+        self._permission_guide = None
+        ui = setup_wizard.AlertUI()
+        try:
+            if from_menu and not result.granted and not result.skipped:
+                ui.ask("All set ✅", "MacWhisper has every permission it needs.", ["OK"])
+            restart = setup_wizard.ask_restart(ui, result, can_restart=can_restart)
         except Exception as e:
             self._reporter.report("the permission setup", e)
             return
-        finally:
-            self._wizard_open = False
-        if result.restart:
+        if restart:
             threading.Thread(target=self._restart_worker, daemon=True, name="permission-restart",
                              kwargs={"title": "MacWhisper — applying permissions",
                                      "status": "Applying permissions — restarting…",
