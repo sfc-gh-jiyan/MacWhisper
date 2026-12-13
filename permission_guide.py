@@ -36,19 +36,26 @@ def select(perms=permissions, *, from_menu: bool = False) -> list:
             if (perm.required or from_menu) and perms.status(perm.key) != perms.GRANTED]
 
 
-def texts(perm, index: int, total: int, bundle_path: str | None) -> dict:
-    """Everything the window shows for one permission (index is 0-based)."""
+def texts(perm, index: int, total: int, bundle_path: str | None,
+          prompting: bool = False) -> dict:
+    """Everything the window shows for one permission (index is 0-based).
+
+    prompting: macOS is showing its own prompt (first microphone request)."""
     app_path = bundle_path or DEFAULT_BUNDLE_PATH
     title = f"Turn on: {perm.name}"
     if not perm.required:
         title += " (optional, Meeting Mode only)"
+    first = ('1. macOS is asking now: click "Allow" in its prompt. No prompt? '
+             'Find "MacWhisper" at the location above and turn its switch on.'
+             if prompting else
+             '1. Find "MacWhisper" in the list and turn its switch on.')
     return {
         "counter": f"Step {index + 1} of {total}",
         "title": title,
         "why": perm.why,
         "path": f"System Settings → Privacy & Security → {perm.name}",
         "steps": [
-            '1. Find "MacWhisper" in the list and turn its switch on.',
+            first,
             f'2. Not in the list? Click "+" and choose {app_path} '
             "(or drag it in from Finder).",
             '3. If macOS asks "Quit & Reopen", click it — MacWhisper restarts '
@@ -87,7 +94,7 @@ class GuideController:
         perm = self.current
         if perm is None:
             return {}
-        return {**texts(perm, self.index, len(self.todo), self.bundle_path),
+        return {**texts(perm, self.index, len(self.todo), self.bundle_path, self._prompting),
                 "status": self.status_line}
 
     def start(self) -> None:

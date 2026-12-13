@@ -216,3 +216,19 @@ def test_panel_builds_floating_non_activating_at_top_right_without_showing():
     assert frame.origin.x > visible.origin.x + visible.size.width / 2
     assert window.labels["title"].stringValue() == "Turn on: Microphone"
     window.close()
+
+
+def test_texts_cover_every_permission_with_its_own_location():
+    perms = p.PERMISSIONS
+    for i, perm in enumerate(perms):
+        t = g.texts(perm, i, len(perms), "/Applications/MacWhisper.app")
+        assert t["path"] == f"System Settings → Privacy & Security → {perm.name}"
+        assert t["counter"] == f"Step {i + 1} of {len(perms)}"
+        assert any("/Applications/MacWhisper.app" in s for s in t["steps"])
+
+
+def test_texts_microphone_prompt_says_click_allow():
+    mic = p.get("microphone")
+    t = g.texts(mic, 0, 4, None, prompting=True)
+    assert 'click "Allow"' in t["steps"][0]
+    assert 'click "Allow"' not in g.texts(mic, 0, 4, None)["steps"][0]
