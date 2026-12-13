@@ -232,3 +232,24 @@ def test_texts_microphone_prompt_says_click_allow():
     t = g.texts(mic, 0, 4, None, prompting=True)
     assert 'click "Allow"' in t["steps"][0]
     assert 'click "Allow"' not in g.texts(mic, 0, 4, None)["steps"][0]
+
+
+def test_accessibility_pane_renamed_on_macos_27():
+    acc = p.get("accessibility")
+    assert g.pane_name(acc, 27) == "Device Control and Data Access"
+    assert g.pane_name(acc, 26) == "Accessibility"
+    assert g.pane_name(acc, None) == "Accessibility"
+    t = g.texts(acc, 1, 4, None, macos_major=27)
+    assert t["path"] == "System Settings → Privacy & Security → Device Control and Data Access"
+    assert t["title"] == "Turn on: Device Control and Data Access"
+
+
+def test_other_panes_keep_their_names_on_macos_27():
+    for key in ("microphone", "input_monitoring", "screen_audio"):
+        perm = p.get(key)
+        assert g.pane_name(perm, 27) == perm.name
+
+
+def test_path_line_points_to_open_settings_and_scrolling():
+    t = g.texts(p.get("input_monitoring"), 2, 4, None, macos_major=27)
+    assert "Open Settings" in t["hint"] and "scroll" in t["hint"]

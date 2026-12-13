@@ -110,7 +110,7 @@ Push to Talk 需要三项 macOS 权限，Meeting Mode 还需要第四项。都�
 | 权限 | Privacy & Security 中的位置 | 用途 | 没有它会怎样 |
 |---|---|---|---|
 | **Microphone** | Microphone | 录你的声音 | 什么都录不到 |
-| **Accessibility** | Accessibility | 把文字粘贴到你正在输入的 App | 文字不会被粘贴 |
+| **Accessibility** | Accessibility（macOS 27 改名为 **Device Control and Data Access**） | 把文字粘贴到你正在输入的 App | 文字不会被粘贴 |
 | **Input Monitoring** | Input Monitoring | 识别右 ⌥ 和其他快捷键 | 按住右 ⌥ 没有反应 |
 | **Screen & System Audio Recording**（仅 Meeting Mode） | Screen & System Audio Recording（旧版 macOS：Screen Recording） | 录下会议中其他人的声音（系统音频） | 不影响按住说话。Meeting Mode 只录你的麦克风，开始时会说明原因；如果辅助程序仍只收到静音，会弹出通知提醒。打开后需重启 MacWhisper |
 

@@ -15,6 +15,7 @@ the guide starts again at the first permission that is still off.
 from __future__ import annotations
 
 import logging
+import platform
 import time
 
 import permissions
@@ -28,6 +29,25 @@ POLL_S = 1.0
 WAITING = "Waiting… closes by itself when it's on"
 TURNED_ON = "✅ Turned on"
 ASKING = "Waiting for your answer in the macOS prompt…"
+HINT = "Click Open Settings to jump straight there (or scroll down the list)."
+# macOS 27 renamed the Accessibility privacy list (seen 2026-12-12 on 27.2.1)
+_RENAMED = {"accessibility": (27, "Device Control and Data Access")}
+
+
+def macos_major() -> int | None:
+    """Major macOS version (27 for 27.2.1), or None if unknown."""
+    try:
+        return int(platform.mac_ver()[0].split(".")[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def pane_name(perm, major: int | None) -> str:
+    """Name of the permission's list in System Settings on this macOS."""
+    renamed = _RENAMED.get(perm.key)
+    if renamed and major is not None and major >= renamed[0]:
+        return renamed[1]
+    return perm.name
 
 
 def select(perms=permissions, *, from_menu: bool = False) -> list:
@@ -37,12 +57,13 @@ def select(perms=permissions, *, from_menu: bool = False) -> list:
 
 
 def texts(perm, index: int, total: int, bundle_path: str | None,
-          prompting: bool = False) -> dict:
+          prompting: bool = False, macos_major: int | None = None) -> dict:
     """Everything the window shows for one permission (index is 0-based).
 
     prompting: macOS is showing its own prompt (first microphone request)."""
     app_path = bundle_path or DEFAULT_BUNDLE_PATH
-    title = f"Turn on: {perm.name}"
+    name = pane_name(perm, macos_major)
+    title = f"Turn on: {name}"
     if not perm.required:
         title += " (optional, Meeting Mode only)"
     first = ('1. macOS is asking now: click "Allow" in its prompt. No prompt? '
@@ -53,7 +74,8 @@ def texts(perm, index: int, total: int, bundle_path: str | None,
         "counter": f"Step {index + 1} of {total}",
         "title": title,
         "why": perm.why,
-        "path": f"System Settings → Privacy & Security → {perm.name}",
+        "path": f"System Settings → Privacy & Security → {name}",
+        "hint": HINT,
         "steps": [
             first,
             f'2. Not in the list? Click "+" and choose {app_path} '
@@ -83,6 +105,7 @@ class GuideController:
         self.finished = False
         self._done_at: float | None = None
         self._prompting = False
+        self.macos_major = macos_major()
         logger.info("Permission guide: missing %s (from_menu=%s)",
                     [p.key for p in self.todo], from_menu)
 
@@ -94,7 +117,8 @@ class GuideController:
         perm = self.current
         if perm is None:
             return {}
-        return {**texts(perm, self.index, len(self.todo), self.bundle_path, self._prompting),
+        return {**texts(perm, self.index, len(self.todo), self.bundle_path, self._prompting,
+                         self.macos_major),
                 "status": self.status_line}
 
     def start(self) -> None:
@@ -236,7 +260,7 @@ def _target_class():
 class GuideWindow:
     """Floating, non-activating NSPanel at the top-right of the main screen."""
 
-    WIDTH, HEIGHT, MARGIN = 440.0, 330.0, 20.0
+    WIDTH, HEIGHT, MARGIN = 440.0, 354.0, 20.0
 
     def __init__(self, controller: GuideController):
         from AppKit import (NSBackingStoreBuffered, NSFloatingWindowLevel, NSPanel,
@@ -263,15 +287,16 @@ class GuideWindow:
         self.panel = panel
         self.labels = {}
         content = panel.contentView()
-        rows = (("counter", 290, 18, 11.0, False), ("title", 262, 24, 15.0, True),
-                ("why", 220, 40, 12.0, False), ("path", 196, 20, 12.0, True),
+        rows = (("counter", 314, 18, 11.0, False), ("title", 286, 24, 15.0, True),
+                ("why", 244, 40, 12.0, False), ("path", 220, 20, 12.0, True),
+                ("hint", 198, 20, 11.0, False),
                 ("steps", 100, 92, 12.0, False), ("status", 70, 22, 12.0, True))
         for key, top, height, size, bold in rows:
             label = self._label(NSMakeRect(20, top, self.WIDTH - 40, height), size, bold)
             content.addSubview_(label)
             self.labels[key] = label
-        buttons = (("Show MacWhisper.app in Finder", "showInFinder:", 20, 210),
-                   ("Open Settings", "openSettings:", 236, 110),
+        buttons = (("Open Settings", "openSettings:", 20, 110),
+                   ("Show MacWhisper.app in Finder", "showInFinder:", 136, 210),
                    ("Skip", "skip:", 352, 68))
         for title, action, left, width in buttons:
             content.addSubview_(self._button(NSMakeRect(left, 20, width, 30), title, action))
