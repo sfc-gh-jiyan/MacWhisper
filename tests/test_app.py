@@ -3428,43 +3428,71 @@ def test_menu_has_permissions_item():
     assert "Permissions…" in titles
 
 
-def _wizard_app(monkeypatch, restart):
+def _wizard_app(monkeypatch, restart, granted=("accessibility",), skipped=()):
     import app
     import setup_wizard
     inst = _bare_app()
     seen = {}
+    asked = []
 
-    def fake_run(ui, **kw):
+    def fake_open_guide(**kw):
         seen.update(kw)
-        return setup_wizard.Result(granted=["accessibility"], restart=restart)
-    monkeypatch.setattr(app.setup_wizard, "run", fake_run)
+        guide = MagicMock(finished=False)
+        seen["guide"] = guide
+        return guide
+    monkeypatch.setattr(app.permission_guide, "open_guide", fake_open_guide)
     monkeypatch.setattr(app.TranscriberApp, "_app_bundle_path",
                         lambda self: "/Applications/MacWhisper.app")
+
+    class FakeUI:
+        def ask(self, title, text, buttons):
+            asked.append(title)
+            return 0 if restart else 1
+    monkeypatch.setattr(app.setup_wizard, "AlertUI", FakeUI)
     started = []
     monkeypatch.setattr(app.threading, "Thread",
                         lambda target, **kw: MagicMock(start=lambda: started.append((target, kw))))
-    return inst, seen, started
+    monkeypatch.setattr(app.time, "sleep", MagicMock(side_effect=AssertionError("sleep on main thread")))
+    seen["result"] = setup_wizard.Result(granted=list(granted), skipped=list(skipped))
+    return inst, seen, started, asked
+
+
+def test_wizard_opens_the_guide_without_blocking(monkeypatch):
+    inst, seen, started, asked = _wizard_app(monkeypatch, restart=True)
+    inst._open_permission_wizard(from_menu=True)
+    assert seen["from_menu"] is True and seen["bundle_path"] == "/Applications/MacWhisper.app"
+    assert inst._wizard_open and asked == [] and started == []   # returns at once, no dialog
+    assert inst._permission_guide is seen["guide"]
 
 
 def test_wizard_restart_now_relaunches_without_the_stuck_mic_overlay(monkeypatch):
-    inst, seen, started = _wizard_app(monkeypatch, restart=True)
+    inst, seen, started, asked = _wizard_app(monkeypatch, restart=True)
     inst._open_permission_wizard(from_menu=True)
-    assert seen == {"can_restart": True, "from_menu": True}
+    seen["on_finish"](seen["result"])
+    assert asked == ["Restart MacWhisper to apply"] and not inst._wizard_open
     (target, kw), = started
     assert target == inst._restart_worker and kw["kwargs"]["overlay"] is False
 
 
 def test_wizard_later_does_not_restart(monkeypatch):
-    inst, _, started = _wizard_app(monkeypatch, restart=False)
+    inst, seen, started, _ = _wizard_app(monkeypatch, restart=False)
     inst._open_permission_wizard()
+    seen["on_finish"](seen["result"])
     assert started == []
 
 
+def test_wizard_from_menu_with_nothing_missing_says_all_set(monkeypatch):
+    inst, seen, started, asked = _wizard_app(monkeypatch, restart=False, granted=())
+    inst._open_permission_wizard(from_menu=True)
+    seen["on_finish"](seen["result"])
+    assert asked == ["All set ✅"] and started == []
+
+
 def test_wizard_never_opens_twice(monkeypatch):
-    inst, _, _ = _wizard_app(monkeypatch, restart=False)
+    inst, _, _, _ = _wizard_app(monkeypatch, restart=False)
     inst._wizard_open = True
     import app
-    monkeypatch.setattr(app.setup_wizard, "run", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(app.permission_guide, "open_guide", MagicMock(side_effect=AssertionError))
     inst._open_permission_wizard()
 
 

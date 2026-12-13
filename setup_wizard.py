@@ -53,19 +53,25 @@ def run(ui, *, perms=permissions, can_restart: bool, from_menu: bool = False,
         else:
             result.skipped.append(perm.key)
 
-    if any(key in NEEDS_RESTART for key in result.granted):
-        if can_restart:
-            choice = ui.ask("Restart MacWhisper to apply",
-                            "macOS applies the new permissions after "
-                            "MacWhisper restarts. It takes a few seconds.",
-                            ["Restart Now", "Later"])
-            result.restart = choice == 0
-        else:
-            ui.ask("Restart needed",
-                   "Quit ./run.sh and start it again to apply the new permissions.", ["OK"])
+    result.restart = ask_restart(ui, result, can_restart=can_restart)
     logger.info("Permission setup done: granted=%s skipped=%s restart=%s",
                 result.granted, result.skipped, result.restart)
     return result
+
+
+def ask_restart(ui, result: Result, *, can_restart: bool) -> bool:
+    """Offer a restart when a permission macOS applies only after one was granted."""
+    if not any(key in NEEDS_RESTART for key in result.granted):
+        return False
+    if not can_restart:
+        ui.ask("Restart needed",
+               "Quit ./run.sh and start it again to apply the new permissions.", ["OK"])
+        return False
+    choice = ui.ask("Restart MacWhisper to apply",
+                    "macOS applies the new permissions after "
+                    "MacWhisper restarts. It takes a few seconds.",
+                    ["Restart Now", "Later"])
+    return choice == 0
 
 
 def explain_screen_audio(ui, *, perms=permissions) -> bool:
