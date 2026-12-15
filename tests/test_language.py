@@ -227,3 +227,94 @@ def test_meeting_live_engine_pins_the_language_at_start():
     factory = inst._meeting_live_engine()["processor_factory"]
     inst.language = "en+zh"               # switched mid-meeting
     assert factory().language == "en"
+
+
+# ── Step 4: English text cleanup ──
+
+import qwen_text  # noqa: E402
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("minimum。Okay, so", "Minimum. Okay, so"),
+    ("hello，world！how are you？fine：yes；no、maybe", "Hello, world! How are you? Fine: yes; no, maybe"),
+    ("we use an iPhone here", "We use an iPhone here"),
+    ("iPhone sales are up. eBay too", "iPhone sales are up. eBay too"),
+    ("done.  next   step", "Done. Next step"),
+    ("version 3.5 is out", "Version 3.5 is out"),
+    ("“quoted”（aside）", "\"quoted\" (aside)"),
+    ("", ""),
+])
+def test_english_cleanup(raw, want):
+    assert qwen_text.english_cleanup(raw) == want
+
+
+def test_english_postprocess_skips_t2s_and_cleans_punctuation():
+    assert qwen_text.postprocess("minimum。Okay, so", language="en") == "Minimum. Okay, so"
+    # traditional characters are left alone in English mode (no t2s)
+    assert "這個" in qwen_text.postprocess("ok 這個", language="en")
+
+
+def test_english_postprocess_capitalizes_after_a_removed_filler():
+    assert qwen_text.postprocess("um, okay then", language="en") == "Okay then"
+
+
+MIXED_SAMPLES = [
+    "這個commit的情況。Okay, so",
+    "嗯，我们先看一下 Jira 的 search。",
+    "minimum。Okay, so",
+    "um, okay then",
+    "hello，world！",
+    "我我我们先看一下",
+    "  ",
+]
+
+
+@pytest.mark.parametrize("raw", MIXED_SAMPLES)
+def test_mixed_mode_is_byte_identical_to_the_default(raw):
+    for kw in ({}, {"collapse": True}, {"tight": False}, {"strip_filler_words": False}):
+        assert qwen_text.postprocess(raw, language="en+zh", **kw) == qwen_text.postprocess(raw, **kw)
+
+
+def test_mixed_mode_output_is_unchanged():
+    # Regression pins on today's behaviour (before the language setting)
+    assert qwen_text.postprocess("這個commit的情況。Okay, so") == "这个commit的情况。Okay, so"
+    assert qwen_text.postprocess("minimum。Okay, so") == "minimum。Okay, so"
+
+
+def test_script_cleanup_routes_by_language():
+    assert qwen_text.script_cleanup("這個", "en+zh") == "这个"
+    assert qwen_text.script_cleanup("這個", None) == "这个"
+    assert qwen_text.script_cleanup("minimum。okay", "en") == "Minimum. Okay"
+
+
+def test_live_loop_cleans_english_text():
+    class B:
+        def transcribe(self, audio, **kw):
+            return qb.TranscriptionResult(text="minimum。okay so", language="en")
+    frames = [np.zeros((16000, 1), dtype=np.int16)]
+    calls = iter([True, True, True, False])
+    clock = iter(range(0, 100))
+    shown = qwen_engine.run_live_loop(B(), lambda: frames, lambda: next(calls, False),
+                                      lambda c, t: None, language="en",
+                                      now=lambda: float(next(clock)), sleep=lambda s: None)
+    assert "。" not in shown and shown.startswith("Minimum.")
+
+
+def test_meeting_segment_cleans_english_text():
+    class B:
+        def transcribe(self, audio, **kw):
+            return qb.TranscriptionResult(text="minimum。okay so", language="en")
+    proc = qwen_meeting.QwenSegmentProcessor(B(), language="en")
+    proc.insert_audio_chunk(np.zeros(16000, dtype=np.float32))
+    assert proc.segment_close() == "Minimum. Okay so"
+
+
+def test_engine_final_pass_cleans_english_text():
+    class B:
+        is_ready = True
+
+        def transcribe(self, audio, **kw):
+            return qb.TranscriptionResult(text="minimum。okay so", language="en")
+    eng = qwen_engine.QwenEngine()
+    eng.backend, eng.started_ok = B(), True
+    assert eng.transcribe_final(np.zeros(100), language="en") == "Minimum. Okay so"

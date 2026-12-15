@@ -30,7 +30,6 @@ import numpy as np
 
 import qwen_text
 from stream_text import StableText
-from text_utils import convert_t2s
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +125,8 @@ class QwenSegmentProcessor:
         # No vocabulary in meetings: it raised MER 0.185 -> 0.549 and the list
         # was read out on silence (model comparison, 2026-10-24)
         kw = {"language": self.language} if self.language is not None else {}
-        text = convert_t2s(self.backend.transcribe(self.audio_buffer, hotwords=False, **kw).text or "")
+        text = qwen_text.script_cleanup(
+            self.backend.transcribe(self.audio_buffer, hotwords=False, **kw).text or "", self.language)
         took = self._now() - t0
         self.last_debug = {"engine": "qwen3", "audio_s": round(self.segment_seconds(), 2),
                            "decode_s": round(took, 2)}
@@ -169,7 +169,7 @@ class QwenSegmentProcessor:
         seconds = self.segment_seconds()
         self.reset()
         text = qwen_text.postprocess(raw, strip_filler_words=self.strip_fillers,
-                                     tight=self.tight)
+                                     tight=self.tight, language=self.language or "en+zh")
         logger.info("Qwen meeting segment closed: %.1fs -> %d chars", seconds, len(text))
         self._last_committed_raw = text
         return text

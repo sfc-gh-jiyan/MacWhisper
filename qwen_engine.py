@@ -16,7 +16,6 @@ import numpy as np
 import qwen_text
 from qwen_backend import QwenBusy, QwenSidecarBackend, QwenUnavailable
 from stream_text import StableText
-from text_utils import convert_t2s
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +154,7 @@ class QwenEngine:
                 raise
             result = self._transcribe(audio, hotwords, lock_timeout, language)
         return qwen_text.postprocess(result.text, strip_filler_words=self.strip_fillers,
-                                     tight=self.tight)
+                                     tight=self.tight, language=language or "en+zh")
 
     def _transcribe(self, audio: np.ndarray, hotwords: bool,
                     lock_timeout: float | None = None, language: str | None = None):
@@ -233,7 +232,7 @@ def run_live_loop(backend, get_frames, is_recording, update, *, step: float = 1.
                 continue
             t0 = now()
             try:
-                text = convert_t2s(backend.transcribe(audio, **kw).text)
+                text = qwen_text.script_cleanup(backend.transcribe(audio, **kw).text, language)
             except Exception as e:
                 logger.warning("Qwen live decode failed: %s", e)
                 if on_error:
