@@ -45,6 +45,24 @@ class QwenBusy(QwenUnavailable):
     """
 
 
+# App language setting (Language menu) -> the language Qwen3 is asked to write
+SIDECAR_LANGUAGES = {"en": "English", "en+zh": "Chinese"}
+
+
+def sidecar_language(code: str | None) -> str | None:
+    """None = let the sidecar use its default (Chinese, keeps code-switched English)."""
+    if code is None:
+        return None
+    if code not in SIDECAR_LANGUAGES:
+        raise ValueError(f"unknown language: {code!r}")
+    return SIDECAR_LANGUAGES[code]
+
+
+def record_language(code: str | None) -> str:
+    """Short code stored in results / logs: "en", else "zh" (what readers saw before)."""
+    return "en" if code == "en" else "zh"
+
+
 def default_python_path(repo_root: str = _REPO_ROOT) -> str:
     return os.path.join(repo_root, ".venv-qwen", "bin", "python")
 
@@ -209,23 +227,28 @@ class QwenSidecarBackend(ASRBackend):
     ) -> TranscriptionResult:
         """Transcribe via the sidecar. Raises QwenUnavailable on any failure.
 
-        `language`/`initial_prompt` are kept for the ASRBackend interface and ignored: the sidecar
-        pins Chinese, which keeps code-switched English verbatim.
+        `language` is the app setting ("en" -> English output, "en+zh" ->
+        Chinese, which keeps code-switched English verbatim); it is sent with
+        this request only, so a Language menu change needs no sidecar restart.
+        None leaves the sidecar default (Chinese). `initial_prompt` is kept for
+        the ASRBackend interface and ignored.
         hotwords=False sends this request without the vocabulary (meetings:
         the word list raised MER 0.185 -> 0.549 and was read out on silence).
         """
         if task != "transcribe":
             raise QwenUnavailable("Qwen3-ASR does not translate")
+        sidecar_lang = sidecar_language(language)
         # lock_timeout: give up instead of queueing behind a long request
         if not self._lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
             logger.warning("Qwen3 busy: waited %.0fs for the engine — giving up", lock_timeout)
             raise QwenBusy(f"Qwen3 is busy (still working after {lock_timeout:.0f}s)")
         try:
-            return self._transcribe_locked(audio, hotwords)
+            return self._transcribe_locked(audio, hotwords, sidecar_lang)
         finally:
             self._lock.release()
 
-    def _transcribe_locked(self, audio: np.ndarray, hotwords: bool) -> TranscriptionResult:
+    def _transcribe_locked(self, audio: np.ndarray, hotwords: bool,
+                           language: str | None = None) -> TranscriptionResult:
         self._ensure_running_locked()
         pcm = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
         pcm16 = (pcm * 32767.0).astype(np.int16)
@@ -235,6 +258,8 @@ class QwenSidecarBackend(ASRBackend):
                "pcm16_b64": base64.b64encode(pcm16.tobytes()).decode("ascii")}
         if hotwords and self.hotwords:
             req["hotwords"] = list(self.hotwords)
+        if language is not None:
+            req["language"] = language
         duration = len(pcm16) / SAMPLE_RATE
         timeout = self.base_timeout_s + self.per_audio_s * duration
         t0 = time.time()
@@ -259,9 +284,10 @@ class QwenSidecarBackend(ASRBackend):
                 and time.monotonic() - self._ready_since >= self.healthy_reset_s):
             logger.info("Qwen sidecar healthy again — restart budget refilled")
             self.restarts = 0
-        logger.debug("Qwen transcribe %.1fs audio in %.2fs (infer %.2fs)",
-                     duration, time.time() - t0, msg.get("infer_s", 0))
-        return TranscriptionResult(text=(msg.get("text") or "").strip(), language="zh")
+        logger.debug("Qwen transcribe %.1fs audio in %.2fs (infer %.2fs, language=%s)",
+                     duration, time.time() - t0, msg.get("infer_s", 0), language or "default")
+        return TranscriptionResult(text=(msg.get("text") or "").strip(),
+                                   language="en" if language == "English" else "zh")
 
     def _ensure_running_locked(self) -> None:
         if self.is_ready:

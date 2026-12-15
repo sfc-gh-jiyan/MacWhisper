@@ -189,6 +189,15 @@ All shortcuts are defaults and can be changed in Settings: click a shortcut, pre
 
 Switch with **⌃⇧M** or the menu. Qwen3 runs in its own process (`.venv-qwen`); the optional AI style and vocabulary learning use a separate local LLM (`.venv-llm`).
 
+### Language
+
+Menu bar → **Language ▸ English / English + 中文** (checkmark on the active one). One switch covers Hold-to-Record, Live Subtitles and Meeting Mode, including the meeting final pass. A change applies from the next recording or meeting; no restart, and a running meeting keeps the language it started with.
+
+- **English** — Qwen3 is asked for English output. Basic cleanup only: ASCII punctuation (`minimum。Okay` → `Minimum. Okay`), single spaces, a capital letter at each sentence start. Trade-off: Chinese speech is translated into English or comes out garbled.
+- **English + 中文** — the original mode: Chinese-first output that keeps code-switched English as spoken.
+
+New installs start in **English**. When you upgrade, an existing `config.json` without a language setting stays on **English + 中文** (today's behaviour). The setting is saved as `"language": "en"` or `"en+zh"`. The models and their menu names are unchanged. Transcript logs and meeting files record `"language": "en"` or `"zh"`.
+
 Whisper was removed in 0.8.0. An old `"engine": "whisper"` setting is migrated automatically (Whisper Large → Qwen3 1.7B, otherwise 0.6B). Some earlier Qwen3 vs Whisper measurements are in the [changelog](CHANGELOG.md) under 0.7.3 (historical).
 
 ## Configuration
@@ -205,10 +214,12 @@ Settings are stored in `~/.macwhisper/config.json` (most are also in **Settings�
   "qwen_tight_spacing": true,
   "collapse_repeats": true,
   "paste_style": "original",
-  "meeting_final_pass": true
+  "meeting_final_pass": true,
+  "language": "en"
 }
 ```
 
+- `language` — `en` (English) or `en+zh` (English + 中文); see [Language](#language).
 - `qwen_strip_fillers` — remove standalone 嗯 / 呃 / um (never inside words such as 额外).
 - `qwen_tight_spacing` — no space between Chinese and English (`这个commit的情况`).
 - `collapse_repeats` — remove stutter repeats; intentional repeats are kept, only runaway loops (6+ repeats) are trimmed.

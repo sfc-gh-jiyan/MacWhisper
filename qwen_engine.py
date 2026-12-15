@@ -16,7 +16,6 @@ import numpy as np
 import qwen_text
 from qwen_backend import QwenBusy, QwenSidecarBackend, QwenUnavailable
 from stream_text import StableText
-from text_utils import convert_t2s
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +125,8 @@ class QwenEngine:
             self._ok = False
 
     def transcribe_final(self, audio: np.ndarray, retry: bool = False,
-                         hotwords: bool = True, lock_timeout: float | None = None) -> str:
+                         hotwords: bool = True, lock_timeout: float | None = None,
+                         language: str | None = None) -> str:
         """Final text for a whole utterance. Raises QwenUnavailable on failure.
 
         After a sidecar crash (started_ok but not ready) the backend restarts
@@ -136,12 +136,13 @@ class QwenEngine:
         hotwords=False: transcribe without the vocabulary (meetings).
         lock_timeout: raise QwenBusy instead of waiting longer for the engine
         (never restarted: that would kill the request holding it).
+        language: app setting ("en" / "en+zh"), None = sidecar default.
         """
         if not self.started_ok or self.backend is None:
             raise QwenUnavailable(self.last_error or "Qwen3 engine not started")
         audio = np.asarray(audio, dtype=np.float32)
         try:
-            result = self._transcribe(audio, hotwords, lock_timeout)
+            result = self._transcribe(audio, hotwords, lock_timeout, language)
         except QwenBusy:
             raise
         except QwenUnavailable as e:
@@ -151,18 +152,20 @@ class QwenEngine:
             logger.warning("Qwen3 final pass failed (%s) — restarting and retrying once", e)
             if not restart():
                 raise
-            result = self._transcribe(audio, hotwords, lock_timeout)
+            result = self._transcribe(audio, hotwords, lock_timeout, language)
         return qwen_text.postprocess(result.text, strip_filler_words=self.strip_fillers,
-                                     tight=self.tight)
+                                     tight=self.tight, language=language or "en+zh")
 
     def _transcribe(self, audio: np.ndarray, hotwords: bool,
-                    lock_timeout: float | None = None):
+                    lock_timeout: float | None = None, language: str | None = None):
         # Only pass options that are set: older/fake backends take audio alone
         kw = {}
         if not hotwords:
             kw["hotwords"] = False
         if lock_timeout is not None:
             kw["lock_timeout"] = lock_timeout
+        if language is not None:
+            kw["language"] = language
         return self.backend.transcribe(audio, **kw)
 
 
@@ -176,7 +179,8 @@ def _frames_to_float(frames) -> np.ndarray:
 
 def run_live_loop(backend, get_frames, is_recording, update, *, step: float = 1.0,
                   hint_after_s: float = 4.0, min_audio_s: float = 0.5, on_error=None,
-                  now=time.monotonic, sleep=time.sleep, use_timer: bool = False) -> str:
+                  now=time.monotonic, sleep=time.sleep, use_timer: bool = False,
+                  language: str | None = None) -> str:
     """Live subtitles by re-decoding the whole utterance every `step` seconds.
 
     get_frames() -> list of int16 frames recorded so far; is_recording() ->
@@ -188,7 +192,9 @@ def run_live_loop(backend, get_frames, is_recording, update, *, step: float = 1.
     use_timer=True adds a real-time watchdog that shows SLOW_HINT if nothing
     has been shown after hint_after_s — even while a first decode is stuck
     (e.g. the GPU is busy), which the loop itself cannot detect.
+    language: app setting for this recording ("en" / "en+zh"), None = default.
     """
+    kw = {"language": language} if language is not None else {}
     stable = StableText()
     start = now()
     next_tick = start + step
@@ -226,7 +232,7 @@ def run_live_loop(backend, get_frames, is_recording, update, *, step: float = 1.
                 continue
             t0 = now()
             try:
-                text = convert_t2s(backend.transcribe(audio).text)
+                text = qwen_text.script_cleanup(backend.transcribe(audio, **kw).text, language)
             except Exception as e:
                 logger.warning("Qwen live decode failed: %s", e)
                 if on_error:

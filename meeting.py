@@ -319,7 +319,7 @@ class MeetingSession:
         if self._processor_factory is not None:
             return self._processor_factory()
         from qwen_meeting import QwenSegmentProcessor
-        return QwenSegmentProcessor(self.backend)
+        return QwenSegmentProcessor(self.backend, language=self.language)
 
     def _switch_to_fallback(self, exc: Exception) -> None:
         """Qwen3 failed mid-meeting: keep the processor (and its audio) and
@@ -1057,6 +1057,7 @@ class MeetingSession:
         json_path = f"{base}.json"
         data = {
             "session_id": self._session_id,
+            "language": "en" if self.language == "en" else "zh",
             "segments": [
                 {
                     "text": s.text,

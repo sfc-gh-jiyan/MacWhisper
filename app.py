@@ -299,6 +299,28 @@ def migrated_qwen_model(cfg: dict) -> str:
         return QWEN_MODEL_OPTIONS["Qwen3 1.7B (Best, zh+en)"]
     return DEFAULT_QWEN_MODEL
 
+
+# Transcription language for dictation, live subtitles and meetings.
+# "en+zh" is the original Chinese-first mode that keeps code-switched English.
+LANGUAGE_OPTIONS = {"en": "English", "en+zh": "English + 中文"}
+NEW_INSTALL_LANGUAGE = "en"
+UPGRADE_LANGUAGE = "en+zh"   # existing installs keep today's behaviour
+
+
+def initial_language(cfg: dict, config_exists: bool) -> str:
+    """Language from config. A brand-new install gets English; an existing
+    config.json without the key keeps the original zh+en behaviour."""
+    default = UPGRADE_LANGUAGE if config_exists else NEW_INSTALL_LANGUAGE
+    if "language" not in cfg:
+        if config_exists:
+            logger.info("Config has no language setting — keeping %s (existing install)", default)
+        return default
+    lang = cfg.get("language")
+    if lang in LANGUAGE_OPTIONS:
+        return lang
+    logger.warning("Invalid language setting %r — using %s", lang, default)
+    return default
+
 HISTORY_DIR = _DATA_DIR
 AUDIO_DIR = os.path.join(_DATA_DIR, "audio")
 # Push to Talk recordings Qwen3 could not transcribe (menu: Retry Last Failed Recording)
@@ -424,6 +446,7 @@ class TranscriberApp(rumps.App):
             "shortcuts": getattr(self, "shortcuts", None) or shortcuts.merged({}),
             "auto_update_check": getattr(self, "auto_update_check", True),
             "update_check": dict(getattr(self, "_update_state", None) or {}),
+            "language": getattr(self, "language", UPGRADE_LANGUAGE),
         }
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f)
@@ -432,6 +455,7 @@ class TranscriberApp(rumps.App):
 
     def __init__(self):
         _migrate_old_data()
+        config_exists = os.path.isfile(CONFIG_PATH)
         cfg = self._load_config()
         # Translate to English was Whisper-only; removed with Qwen3-only (B)
         if cfg.get("translate_mode"):
@@ -462,6 +486,9 @@ class TranscriberApp(rumps.App):
         self.auto_update_check = cfg.get("auto_update_check", True)
         state = cfg.get("update_check")
         self._update_state = dict(state) if isinstance(state, dict) else {}
+        self.language = initial_language(cfg, config_exists)
+        if cfg.get("language") != self.language:
+            self._save_config()   # persist the migrated / default language once
         self._apply_shortcut_hints()
         # Self-correction: user vocabulary, deterministic rules, learning
         self.correction = correction_flow.CorrectionFlow(
@@ -655,6 +682,27 @@ class TranscriberApp(rumps.App):
             self._set_model(label)
         return cb
 
+    def _build_language_menu(self):
+        """Language ▸ English / English + 中文 (checkmark on the active one)."""
+        self.item_language = rumps.MenuItem("Language")
+        self.language_items = {}
+        for code, label in LANGUAGE_OPTIONS.items():
+            item = rumps.MenuItem(label, callback=lambda _, c=code: self._set_language(c))
+            item.state = 1 if code == getattr(self, "language", UPGRADE_LANGUAGE) else 0
+            self.language_items[code] = item
+            self.item_language.add(item)
+        return self.item_language
+
+    def _set_language(self, code: str) -> None:
+        """Takes effect from the next recording / meeting (read per request)."""
+        if code not in LANGUAGE_OPTIONS:
+            raise ValueError(f"unknown language: {code}")
+        old, self.language = getattr(self, "language", UPGRADE_LANGUAGE), code
+        for c, item in getattr(self, "language_items", {}).items():
+            item.state = 1 if c == code else 0
+        logger.info("Language switched: %s -> %s", old, code)
+        self._save_config()
+
     def _build_menu(self) -> list:
         settings = rumps.MenuItem("Settings…", callback=self._open_settings, key=",")
         report = rumps.MenuItem("Error Report (7 days)…", callback=self._open_error_report)
@@ -675,6 +723,7 @@ class TranscriberApp(rumps.App):
             rumps.MenuItem("Status: Ready"),
             rumps.separator,
             *[self.model_items[label] for label in ALL_MODEL_KEYS],
+            self._build_language_menu(),
             rumps.separator,
             self.item_meeting,
             rumps.separator,
@@ -1344,7 +1393,8 @@ class TranscriberApp(rumps.App):
             )) if self._vad_available else None,
             min_chunk_size=MIN_CHUNK_SIZE,
             max_buffer_s=MAX_BUFFER_S,
-            language=None,
+            # Fixed for this meeting (live + final pass); a menu change applies next time
+            language=getattr(self, "language", UPGRADE_LANGUAGE),
             on_update=self._meeting_overlay_update,
             capture_system_audio=self._screen_audio_ok(),
             on_remote_silent=self._on_remote_silent,
@@ -1402,10 +1452,12 @@ class TranscriberApp(rumps.App):
         qwen = self._qwen
         strip = getattr(self, "qwen_strip_fillers", True)
         tight = getattr(self, "qwen_tight_spacing", True)
-        logger.info("Meeting live subtitles: Qwen3 (buffer + catch up on failure)")
+        language = getattr(self, "language", UPGRADE_LANGUAGE)
+        logger.info("Meeting live subtitles: Qwen3 (buffer + catch up on failure), language=%s",
+                    language)
         return {
             "processor_factory": lambda: qwen_meeting.QwenSegmentProcessor(
-                qwen.backend, strip_fillers=strip, tight=tight),
+                qwen.backend, strip_fillers=strip, tight=tight, language=language),
             "on_engine_failed": lambda exc: self._qwen_failed(
                 f"live meeting subtitles: {exc}.", exc),
             "engine_restart": self._restart_qwen_for_meeting,
@@ -1578,7 +1630,8 @@ class TranscriberApp(rumps.App):
                     logger.warning("Meeting final pass %s: started (%.0fs audio)",
                                    name, len(track) / SAMPLE_RATE)
                 t1 = time.time()
-                part = qwen.transcribe_final(track, retry=True, hotwords=False)
+                part = qwen.transcribe_final(track, retry=True, hotwords=False,
+                                             language=getattr(session, "language", None))
                 if getattr(self, "collapse_repeats", True):
                     part = qwen_text.collapse_repeats(part)
                 if not dual:
@@ -2251,6 +2304,7 @@ class TranscriberApp(rumps.App):
                 update=update,
                 on_error=lambda e: logger.warning("Qwen3 live subtitles stopped: %s", e),
                 use_timer=True,
+                language=getattr(self, "language", UPGRADE_LANGUAGE),
             )
         except Exception as e:
             self._reporter.report("live subtitles (Qwen3)", e, while_recording=self.recording)
@@ -2350,9 +2404,12 @@ class TranscriberApp(rumps.App):
                         self._qwen_start_failed_at = time.monotonic()
                         raise QwenUnavailable(qwen.last_error or "Qwen3 did not finish loading")
             t0 = time.time()
+            language = getattr(self, "language", UPGRADE_LANGUAGE)
             text = (qwen.transcribe_final(audio_float, retry=True,
-                                          lock_timeout=PTT_ENGINE_WAIT_S) if hotwords else
-                    qwen.transcribe_final(audio_float, retry=True, hotwords=False))
+                                          lock_timeout=PTT_ENGINE_WAIT_S, language=language)
+                    if hotwords else
+                    qwen.transcribe_final(audio_float, retry=True, hotwords=False,
+                                          language=language))
             self._qwen_recovered()
             print(f"[INFO] Final transcription (Qwen3): {time.time() - t0:.1f}s "
                   f"for {duration:.1f}s audio")
@@ -2546,7 +2603,7 @@ class TranscriberApp(rumps.App):
             text=text,
             model=model_used,
             duration_s=duration,
-            language="zh",
+            language=qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
         )
 
         # Log transcription result with both offline and real-time text
@@ -2556,6 +2613,7 @@ class TranscriberApp(rumps.App):
             "model": model_used,
             "duration_s": round(duration, 1),
             "text": text,
+            "language": qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
         }
         if processed.corrections or processed.learned or collapsed:
             log_entry["raw_text"] = raw_text

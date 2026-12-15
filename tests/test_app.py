@@ -1460,10 +1460,11 @@ class _FakeQwen:
         self.model_repo = "mlx-community/Qwen3-ASR-0.6B-bf16"
         self.last_error = ""
 
-    def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None):
+    def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None, language=None):
         self.calls += 1
         self.retry = retry
         self.hotwords = hotwords
+        self.language = language
         if self.fail:
             from qwen_backend import QwenUnavailable
             raise QwenUnavailable("sidecar died")
@@ -3167,7 +3168,7 @@ def test_busy_engine_saves_the_dictation_instead_of_waiting():
     from qwen_backend import QwenBusy
 
     class BusyQwen(_FakeQwen):
-        def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None):
+        def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None, language=None):
             self.lock_timeout = lock_timeout
             raise QwenBusy("Qwen3 is busy")
     q = BusyQwen()
@@ -3539,7 +3540,7 @@ class _SeqQwen(_FakeQwen):
         super().__init__()
         self.texts, self.fail_on = list(texts), fail_on
 
-    def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None):
+    def transcribe_final(self, audio, retry=False, hotwords=True, lock_timeout=None, language=None):
         self.calls += 1
         self.retry, self.hotwords = retry, hotwords
         if self.calls == self.fail_on:

@@ -144,9 +144,54 @@ def trim_runaway_loop(text: str) -> str:
     return kept + tail[:1]                   # keep the sentence's final punctuation
 
 
+# English mode (Language menu): ASCII punctuation, basic sentence case.
+_CJK_TO_ASCII = str.maketrans({
+    "，": ",", "。": ".", "！": "!", "？": "?", "：": ":", "；": ";", "、": ",",
+    "（": "(", "）": ")", "“": '"', "”": '"', "‘": "'", "’": "'", "「": '"', "」": '"',
+    "\u3000": " ",
+})
+# Spacing is only added around punctuation that was CJK: ASCII in the decode
+# ("Node.js", "3.5", "e.g.") is left exactly as it is.
+_CJK_CLOSE = "，。！？：；、）”’」"
+_SPACE_BEFORE_CJK_PUNCT = re.compile(rf" +(?=[{_CJK_CLOSE}])")
+_SPACE_AFTER_CJK_PUNCT = re.compile(rf"([{_CJK_CLOSE}])(?=[A-Za-z0-9（(“‘「])")
+_SPACE_BEFORE_CJK_OPEN = re.compile(r"(?<=[^\s（“‘「(])([（“‘「])")
+_MULTI_SPACE = re.compile(r" {2,}")
+_SENTENCE_START = re.compile(r"(^|[.!?]\s+)([a-z])([A-Za-z]*)")
+
+
+def _capitalize(m: re.Match) -> str:
+    lead, first, rest = m.groups()
+    if any(c.isupper() for c in rest):   # iPhone, eBay: leave brand casing alone
+        return m.group(0)
+    return lead + first.upper() + rest
+
+
+def english_cleanup(text: str) -> str:
+    """CJK punctuation -> ASCII (with a space before a following word),
+    single spaces, and a capital letter at each sentence start."""
+    text = _SPACE_BEFORE_CJK_PUNCT.sub("", text or "")
+    text = _SPACE_AFTER_CJK_PUNCT.sub(r"\1 ", text)
+    text = _SPACE_BEFORE_CJK_OPEN.sub(r" \1", text)
+    text = _MULTI_SPACE.sub(" ", text.translate(_CJK_TO_ASCII)).strip()
+    return _SENTENCE_START.sub(_capitalize, text)
+
+
+def script_cleanup(text: str, language: str | None = None) -> str:
+    """Raw-decode cleanup: English cleanup for "en", else Traditional -> Simplified."""
+    if language == "en":
+        return english_cleanup(text)
+    return convert_t2s(text)
+
+
 def postprocess(text: str, strip_filler_words: bool = True, tight: bool = True,
-                collapse: bool = False) -> str:
-    text = convert_t2s((text or "").strip())
+                collapse: bool = False, language: str = "en+zh") -> str:
+    """language="en" skips convert_t2s and applies english_cleanup last;
+    "en+zh" (default) is the original Chinese-first output, unchanged."""
+    english = language == "en"
+    text = (text or "").strip()
+    if not english:
+        text = convert_t2s(text)
     text = trim_runaway_loop(text)
     if strip_filler_words:
         text = strip_fillers(text)
@@ -154,6 +199,8 @@ def postprocess(text: str, strip_filler_words: bool = True, tight: bool = True,
         text = collapse_repeats(text)
     if tight:
         text = tighten_spacing(text)
+    if english:
+        text = english_cleanup(text)
     text = text.strip()
     if not text.strip(_PUNCT + " "):
         return ""
