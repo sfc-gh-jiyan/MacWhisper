@@ -1624,6 +1624,7 @@ class TranscriberApp(rumps.App):
             engine = f"{label.split(' (')[0]}, full pass"
             t0 = time.time()
             text = ""
+            detected: list[str] = []
             for source, track in channels:
                 name = MEETING_TRACK_LABELS.get(source)
                 if dual:
@@ -1632,6 +1633,8 @@ class TranscriberApp(rumps.App):
                 t1 = time.time()
                 part = qwen.transcribe_final(track, retry=True, hotwords=False,
                                              language=getattr(session, "language", None))
+                if getattr(qwen, "last_language", None):
+                    detected.append(qwen.last_language)
                 if getattr(self, "collapse_repeats", True):
                     part = qwen_text.collapse_repeats(part)
                 if not dual:
@@ -1642,6 +1645,8 @@ class TranscriberApp(rumps.App):
                 blocks.append(f"**{name}:**\n\n{part}")
             if dual:
                 text = "\n\n".join(blocks)
+            if getattr(session, "language", None) == "en" and detected:
+                session.detected_language = detected[0] if len(set(detected)) == 1 else "mixed"
             path = session.write_final_transcript(text, engine)
             # AI version afterwards: it can take minutes and must not delay the file
             ai_text, ai_label = self._beautify_meeting(text)
@@ -2595,6 +2600,10 @@ class TranscriberApp(rumps.App):
         elif style != "original" and plain_text:
             self._set_status("AI style unavailable — pasted the original")
 
+        # English mode records what the model detected for this dictation
+        record_lang = qwen_backend.record_language(
+            getattr(self, "language", UPGRADE_LANGUAGE),
+            getattr(getattr(self, "_qwen", None), "last_language", None))
         # Save enhanced history (Qwen3 returns no word timestamps)
         save_enhanced_history(
             history_dir=MEETINGS_DIR,
@@ -2603,7 +2612,7 @@ class TranscriberApp(rumps.App):
             text=text,
             model=model_used,
             duration_s=duration,
-            language=qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
+            language=record_lang,
         )
 
         # Log transcription result with both offline and real-time text
@@ -2613,7 +2622,7 @@ class TranscriberApp(rumps.App):
             "model": model_used,
             "duration_s": round(duration, 1),
             "text": text,
-            "language": qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
+            "language": record_lang,
         }
         if processed.corrections or processed.learned or collapsed:
             log_entry["raw_text"] = raw_text

@@ -121,6 +121,8 @@ class MeetingSession:
         self.min_chunk_size = min_chunk_size
         self.max_buffer_s = max_buffer_s
         self.language = language
+        # English mode: what the final pass detected ("en" / "zh" / "mixed"), None if unknown
+        self.detected_language: str | None = None
         self.extended_silence_ms = extended_silence_ms
 
         # Callback: on_update(confirmed_text, unconfirmed_text, segments)
@@ -1012,6 +1014,8 @@ class MeetingSession:
         except (OSError, ValueError):
             data = {"session_id": self._session_id}
         data = {**data, "final_transcript": text, "final_engine": engine}
+        if self.detected_language is not None:
+            data = {**data, "detected_language": self.detected_language}
         if ai_text is not None:
             data = {**data, "ai_transcript": ai_text, "ai_style": ai_style}
         with open(json_path, "w", encoding="utf-8") as f:
@@ -1068,6 +1072,8 @@ class MeetingSession:
                 for s in ordered(self._segments)
             ],
             "total_segments": len(self._segments),
+            **({"detected_language": self.detected_language}
+               if self.detected_language is not None else {}),
             "transcript": self._build_transcript(),
         }
         with open(json_path, "w", encoding="utf-8") as f:
