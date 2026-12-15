@@ -189,6 +189,15 @@ Push to Talk 需要三项 macOS 权限，Meeting Mode 还需要第四项。都�
 
 用 **⌃⇧M** 或菜单切换。Qwen3 在独立进程中运行（`.venv-qwen`）；可选的 AI 润色和词表学习使用另一个本地 LLM（`.venv-llm`）。
 
+### 语言
+
+菜单栏 → **Language ▸ English / English + 中文**（当前选项打勾）。一个开关同时作用于按住录音（Hold-to-Record）、实时字幕和会议模式（包括会议结束后的整体重新转录）。切换从下一次录音或会议开始生效，不用重启；正在进行的会议保持开始时的语言。
+
+- **English** — 让 Qwen3 输出英文。只做基础整理：标点换成英文标点（`minimum。Okay` → `Minimum. Okay`）、多余空格合并、句首字母大写。代价：中文语音会被翻译成英文或者变成乱码。
+- **English + 中文** — 原来的模式：以中文为主，中英混说时英文按原样保留。
+
+新安装默认 **English**。升级时，已有的 `config.json` 里如果没有语言设置，会保持 **English + 中文**（和以前一样）。设置保存为 `"language": "en"` 或 `"en+zh"`。模型和菜单名称不变。转录日志和会议文件记录 `"language": "en"` 或 `"zh"`。
+
 Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移（Whisper Large → Qwen3 1.7B，其他 → 0.6B）。部分以前的 Qwen3 与 Whisper 对比数据在 [更新日志](CHANGELOG.md) 的 0.7.3 里（历史数据）。
 
 ## 配置
@@ -205,10 +214,12 @@ Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移
   "qwen_tight_spacing": true,
   "collapse_repeats": true,
   "paste_style": "original",
-  "meeting_final_pass": true
+  "meeting_final_pass": true,
+  "language": "en"
 }
 ```
 
+- `language` — `en`（English）或 `en+zh`（English + 中文），见 [语言](#语言)。
 - `qwen_strip_fillers` — 去掉单独的 嗯 / 呃 / um（不会去掉词里的字，比如 额外）。
 - `qwen_tight_spacing` — 中英文之间不加空格（`这个commit的情况`）。
 - `collapse_repeats` — 去掉口吃式重复；有意的重复会保留，只把失控的循环（6 次及以上）缩成一次。
