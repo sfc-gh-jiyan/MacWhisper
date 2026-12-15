@@ -299,6 +299,28 @@ def migrated_qwen_model(cfg: dict) -> str:
         return QWEN_MODEL_OPTIONS["Qwen3 1.7B (Best, zh+en)"]
     return DEFAULT_QWEN_MODEL
 
+
+# Transcription language for dictation, live subtitles and meetings.
+# "en+zh" is the original Chinese-first mode that keeps code-switched English.
+LANGUAGE_OPTIONS = {"en": "English", "en+zh": "English + 中文"}
+NEW_INSTALL_LANGUAGE = "en"
+UPGRADE_LANGUAGE = "en+zh"   # existing installs keep today's behaviour
+
+
+def initial_language(cfg: dict, config_exists: bool) -> str:
+    """Language from config. A brand-new install gets English; an existing
+    config.json without the key keeps the original zh+en behaviour."""
+    default = UPGRADE_LANGUAGE if config_exists else NEW_INSTALL_LANGUAGE
+    if "language" not in cfg:
+        if config_exists:
+            logger.info("Config has no language setting — keeping %s (existing install)", default)
+        return default
+    lang = cfg.get("language")
+    if lang in LANGUAGE_OPTIONS:
+        return lang
+    logger.warning("Invalid language setting %r — using %s", lang, default)
+    return default
+
 HISTORY_DIR = _DATA_DIR
 AUDIO_DIR = os.path.join(_DATA_DIR, "audio")
 # Push to Talk recordings Qwen3 could not transcribe (menu: Retry Last Failed Recording)
@@ -424,6 +446,7 @@ class TranscriberApp(rumps.App):
             "shortcuts": getattr(self, "shortcuts", None) or shortcuts.merged({}),
             "auto_update_check": getattr(self, "auto_update_check", True),
             "update_check": dict(getattr(self, "_update_state", None) or {}),
+            "language": getattr(self, "language", UPGRADE_LANGUAGE),
         }
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f)
@@ -432,6 +455,7 @@ class TranscriberApp(rumps.App):
 
     def __init__(self):
         _migrate_old_data()
+        config_exists = os.path.isfile(CONFIG_PATH)
         cfg = self._load_config()
         # Translate to English was Whisper-only; removed with Qwen3-only (B)
         if cfg.get("translate_mode"):
@@ -462,6 +486,9 @@ class TranscriberApp(rumps.App):
         self.auto_update_check = cfg.get("auto_update_check", True)
         state = cfg.get("update_check")
         self._update_state = dict(state) if isinstance(state, dict) else {}
+        self.language = initial_language(cfg, config_exists)
+        if cfg.get("language") != self.language:
+            self._save_config()   # persist the migrated / default language once
         self._apply_shortcut_hints()
         # Self-correction: user vocabulary, deterministic rules, learning
         self.correction = correction_flow.CorrectionFlow(
