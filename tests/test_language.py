@@ -105,3 +105,125 @@ def test_language_menu_sits_after_the_models():
     menu = inst._build_menu()
     last_model = max(menu.index(inst.model_items[k]) for k in app.ALL_MODEL_KEYS)
     assert menu[last_model + 1] is inst.item_language
+
+
+# ── Step 3: the language reaches the Qwen3 sidecar ──
+
+import sys  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+import qwen_backend as qb  # noqa: E402
+import qwen_engine  # noqa: E402
+import qwen_meeting  # noqa: E402
+import qwen_sidecar as qs  # noqa: E402
+
+
+def test_sidecar_language_mapping():
+    assert qb.sidecar_language("en") == "English"
+    assert qb.sidecar_language("en+zh") == "Chinese"
+    assert qb.sidecar_language(None) is None
+    with pytest.raises(ValueError):
+        qb.sidecar_language("fr")
+
+
+def _handle_language(req_language):
+    seen = []
+    req = {"id": 1, "cmd": "transcribe", "pcm16_b64": "AAA="}
+    if req_language is not ...:
+        req["language"] = req_language
+    qs.handle(req, lambda a, language: seen.append(language) or "")
+    return seen[0]
+
+
+def test_sidecar_accepts_only_english_or_chinese(capsys):
+    assert _handle_language("English") == "English"
+    assert _handle_language("Chinese") == "Chinese"
+    assert _handle_language(...) == qs.DEFAULT_LANGUAGE        # old clients: unchanged
+    assert _handle_language("Klingon") == qs.DEFAULT_LANGUAGE
+    assert "Klingon" in capsys.readouterr().err
+
+
+def _fake_backend(tmp_path):
+    return qb.QwenSidecarBackend(model_repo="fake", python_path=sys.executable,
+                                 extra_args=["--fake"], log_path=str(tmp_path / "s.log"))
+
+
+def test_backend_sends_the_language_per_request(tmp_path):
+    b = _fake_backend(tmp_path)
+    try:
+        assert b.start(timeout=20)
+        audio = np.zeros(16000, dtype=np.float32)
+        assert b.transcribe(audio, language="en").text.endswith("English")
+        assert b.transcribe(audio, language="en+zh").text.endswith("Chinese")
+        assert b.transcribe(audio).text.endswith("Chinese")      # no language: sidecar default
+    finally:
+        b.close()
+
+
+class _RecBackend:
+    def __init__(self):
+        self.kw = []
+        self.is_ready = True
+
+    def transcribe(self, audio, **kw):
+        self.kw.append(kw)
+        return qb.TranscriptionResult(text="hello", language="zh")
+
+
+def test_engine_final_pass_forwards_language():
+    rec = _RecBackend()
+    eng = qwen_engine.QwenEngine(backend_factory=lambda repo: rec)
+    eng.backend, eng.started_ok = rec, True
+    eng.transcribe_final(np.zeros(100), language="en")
+    eng.transcribe_final(np.zeros(100))
+    assert rec.kw[0]["language"] == "en"
+    assert "language" not in rec.kw[1]
+
+
+def test_live_loop_forwards_language():
+    rec = _RecBackend()
+    frames = [np.zeros((16000, 1), dtype=np.int16)]
+    calls = iter([True, False])
+    clock = iter(range(0, 100))
+    qwen_engine.run_live_loop(rec, lambda: frames, lambda: next(calls, False), lambda c, t: None,
+                              language="en", now=lambda: float(next(clock)), sleep=lambda s: None)
+    assert rec.kw and all(k.get("language") == "en" for k in rec.kw)
+
+
+def test_meeting_segment_processor_forwards_language():
+    rec = _RecBackend()
+    proc = qwen_meeting.QwenSegmentProcessor(rec, language="en")
+    proc.insert_audio_chunk(np.zeros(16000, dtype=np.float32))
+    proc.process_iter()
+    assert rec.kw[0] == {"hotwords": False, "language": "en"}
+
+
+def test_meeting_default_processor_uses_session_language():
+    import meeting
+    s = meeting.MeetingSession.__new__(meeting.MeetingSession)
+    s._processor_factory = None
+    s.backend = _RecBackend()
+    s.language = "en"
+    assert s._new_processor().language == "en"
+
+
+def test_dictation_final_text_uses_the_current_language():
+    import test_app
+    inst = test_app._engine_app()
+    inst.language = "en"
+    inst._final_text(np.zeros(16000, dtype=np.float32), np.zeros(16000, dtype=np.int16))
+    assert inst._qwen.language == "en"
+    inst.language = "en+zh"               # menu switch: applies to the next dictation
+    inst._final_text(np.zeros(16000, dtype=np.float32), np.zeros(16000, dtype=np.int16))
+    assert inst._qwen.language == "en+zh"
+
+
+def test_meeting_live_engine_pins_the_language_at_start():
+    import test_app
+    inst = test_app._engine_app()
+    inst._qwen.backend = _RecBackend()
+    inst.language = "en"
+    factory = inst._meeting_live_engine()["processor_factory"]
+    inst.language = "en+zh"               # switched mid-meeting
+    assert factory().language == "en"

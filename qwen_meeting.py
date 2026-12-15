@@ -53,8 +53,9 @@ class _NoWordBuffer:
 class QwenSegmentProcessor:
     def __init__(self, backend, *, step: float = 1.0, min_audio_s: float = 0.8,
                  max_segment_s: float = 15.0, strip_fillers: bool = True,
-                 tight: bool = True, now=time.monotonic):
+                 tight: bool = True, language: str | None = None, now=time.monotonic):
         self.backend = backend
+        self.language = language   # fixed for the whole meeting ("en" / "en+zh")
         self.step = step
         self.min_audio_s = min_audio_s
         self.max_segment_s = max_segment_s
@@ -124,7 +125,8 @@ class QwenSegmentProcessor:
         t0 = self._now()
         # No vocabulary in meetings: it raised MER 0.185 -> 0.549 and the list
         # was read out on silence (model comparison, 2026-10-24)
-        text = convert_t2s(self.backend.transcribe(self.audio_buffer, hotwords=False).text or "")
+        kw = {"language": self.language} if self.language is not None else {}
+        text = convert_t2s(self.backend.transcribe(self.audio_buffer, hotwords=False, **kw).text or "")
         took = self._now() - t0
         self.last_debug = {"engine": "qwen3", "audio_s": round(self.segment_seconds(), 2),
                            "decode_s": round(took, 2)}

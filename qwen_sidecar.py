@@ -33,6 +33,7 @@ import numpy as np
 
 SAMPLE_RATE = 16000
 DEFAULT_LANGUAGE = "Chinese"  # keeps code-switched English verbatim (no translation)
+LANGUAGES = ("English", "Chinese")  # what the app may ask for (Language menu)
 MAX_HOTWORDS = 64      # keep the prompt (and decode latency) small
 
 
@@ -63,6 +64,10 @@ def handle(req: dict, model_fn) -> dict:
         audio = decode_audio(req["pcm16_b64"])
         t0 = time.time()
         language = req.get("language") or DEFAULT_LANGUAGE
+        if language not in LANGUAGES:
+            print(f"[qwen_sidecar] unsupported language {language!r} — using {DEFAULT_LANGUAGE}",
+                  file=sys.stderr, flush=True)
+            language = DEFAULT_LANGUAGE
         hotwords = req.get("hotwords")
         if isinstance(hotwords, list) and hotwords:
             text = model_fn(audio, language, [str(h) for h in hotwords][:MAX_HOTWORDS])

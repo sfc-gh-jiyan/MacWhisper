@@ -1393,7 +1393,8 @@ class TranscriberApp(rumps.App):
             )) if self._vad_available else None,
             min_chunk_size=MIN_CHUNK_SIZE,
             max_buffer_s=MAX_BUFFER_S,
-            language=None,
+            # Fixed for this meeting (live + final pass); a menu change applies next time
+            language=getattr(self, "language", UPGRADE_LANGUAGE),
             on_update=self._meeting_overlay_update,
             capture_system_audio=self._screen_audio_ok(),
             on_remote_silent=self._on_remote_silent,
@@ -1451,10 +1452,12 @@ class TranscriberApp(rumps.App):
         qwen = self._qwen
         strip = getattr(self, "qwen_strip_fillers", True)
         tight = getattr(self, "qwen_tight_spacing", True)
-        logger.info("Meeting live subtitles: Qwen3 (buffer + catch up on failure)")
+        language = getattr(self, "language", UPGRADE_LANGUAGE)
+        logger.info("Meeting live subtitles: Qwen3 (buffer + catch up on failure), language=%s",
+                    language)
         return {
             "processor_factory": lambda: qwen_meeting.QwenSegmentProcessor(
-                qwen.backend, strip_fillers=strip, tight=tight),
+                qwen.backend, strip_fillers=strip, tight=tight, language=language),
             "on_engine_failed": lambda exc: self._qwen_failed(
                 f"live meeting subtitles: {exc}.", exc),
             "engine_restart": self._restart_qwen_for_meeting,
@@ -1627,7 +1630,8 @@ class TranscriberApp(rumps.App):
                     logger.warning("Meeting final pass %s: started (%.0fs audio)",
                                    name, len(track) / SAMPLE_RATE)
                 t1 = time.time()
-                part = qwen.transcribe_final(track, retry=True, hotwords=False)
+                part = qwen.transcribe_final(track, retry=True, hotwords=False,
+                                             language=getattr(session, "language", None))
                 if getattr(self, "collapse_repeats", True):
                     part = qwen_text.collapse_repeats(part)
                 if not dual:
@@ -2300,6 +2304,7 @@ class TranscriberApp(rumps.App):
                 update=update,
                 on_error=lambda e: logger.warning("Qwen3 live subtitles stopped: %s", e),
                 use_timer=True,
+                language=getattr(self, "language", UPGRADE_LANGUAGE),
             )
         except Exception as e:
             self._reporter.report("live subtitles (Qwen3)", e, while_recording=self.recording)
@@ -2399,9 +2404,12 @@ class TranscriberApp(rumps.App):
                         self._qwen_start_failed_at = time.monotonic()
                         raise QwenUnavailable(qwen.last_error or "Qwen3 did not finish loading")
             t0 = time.time()
+            language = getattr(self, "language", UPGRADE_LANGUAGE)
             text = (qwen.transcribe_final(audio_float, retry=True,
-                                          lock_timeout=PTT_ENGINE_WAIT_S) if hotwords else
-                    qwen.transcribe_final(audio_float, retry=True, hotwords=False))
+                                          lock_timeout=PTT_ENGINE_WAIT_S, language=language)
+                    if hotwords else
+                    qwen.transcribe_final(audio_float, retry=True, hotwords=False,
+                                          language=language))
             self._qwen_recovered()
             print(f"[INFO] Final transcription (Qwen3): {time.time() - t0:.1f}s "
                   f"for {duration:.1f}s audio")
