@@ -5,10 +5,12 @@ venv stays free of the ML stack. The app talks to it over stdin/stdout
 with one JSON object per line:
 
   app -> sidecar   {"id": 1, "cmd": "transcribe", "pcm16_b64": "...", "language": "Chinese"}
+                   ("language": "auto" lets the model detect it — English mode)
                    {"id": 2, "cmd": "ping"}
                    {"id": 3, "cmd": "shutdown"}
   sidecar -> app   {"event": "ready", "model": "...", "load_s": 1.2}
-                   {"id": 1, "ok": true, "text": "...", "infer_s": 0.12, "audio_s": 3.4}
+                   {"id": 1, "ok": true, "text": "...", "language": "zh", "infer_s": 0.12, "audio_s": 3.4}
+                   ("language": the detected language, "en" / "zh" / other lowercase name, or null)
                    {"id": 1, "ok": false, "error": "..."}
 
 Audio is 16 kHz mono int16 PCM, base64 encoded. stdout carries ONLY protocol
@@ -33,7 +35,8 @@ import numpy as np
 
 SAMPLE_RATE = 16000
 DEFAULT_LANGUAGE = "Chinese"  # keeps code-switched English verbatim (no translation)
-LANGUAGES = ("English", "Chinese")  # what the app may ask for (Language menu)
+AUTO_LANGUAGE = "auto"  # no language prompt: the model detects it and never translates
+LANGUAGES = ("English", "Chinese", AUTO_LANGUAGE)  # what the app may ask for (Language menu)
 MAX_HOTWORDS = 64      # keep the prompt (and decode latency) small
 
 
@@ -48,6 +51,25 @@ def parse_line(line: str) -> dict | None:
     except ValueError:
         return None
     return req if isinstance(req, dict) else None
+
+
+_LANGUAGE_CODES = {"english": "en", "chinese": "zh"}
+
+
+def normalize_language(raw) -> str | None:
+    """mlx-audio language name(s) -> "en" / "zh" / other lowercase name, None if unknown.
+
+    STTOutput.language is a list with one entry per audio chunk; the most
+    common non-empty entry wins (ties: the first). "None" is what the model
+    writes for audio without speech.
+    """
+    names = raw if isinstance(raw, (list, tuple)) else [raw]
+    names = [str(n).strip().lower() for n in names if n is not None and str(n).strip()]
+    names = [n for n in names if n != "none"]
+    if not names:
+        return None
+    best = max(names, key=lambda n: (names.count(n), -names.index(n)))
+    return _LANGUAGE_CODES.get(best, best)
 
 
 def handle(req: dict, model_fn) -> dict:
@@ -70,10 +92,12 @@ def handle(req: dict, model_fn) -> dict:
             language = DEFAULT_LANGUAGE
         hotwords = req.get("hotwords")
         if isinstance(hotwords, list) and hotwords:
-            text = model_fn(audio, language, [str(h) for h in hotwords][:MAX_HOTWORDS])
+            out = model_fn(audio, language, [str(h) for h in hotwords][:MAX_HOTWORDS])
         else:
-            text = model_fn(audio, language)
-        return {"id": rid, "ok": True, "text": text or "",
+            out = model_fn(audio, language)
+        # model_fn returns (text, detected) or, for simple stand-ins, the text alone
+        text, detected = out if isinstance(out, tuple) else (out, None)
+        return {"id": rid, "ok": True, "text": text or "", "language": detected,
                 "infer_s": round(time.time() - t0, 3),
                 "audio_s": round(len(audio) / SAMPLE_RATE, 2)}
     except Exception as e:  # report, keep serving
@@ -95,16 +119,21 @@ def token_cap(audio_s: float) -> int:
 
 def make_run(model):
     """model_fn for a loaded mlx-audio model, with a token budget per request."""
-    def run(audio: np.ndarray, language: str, hotwords=None) -> str:
+    def run(audio: np.ndarray, language: str, hotwords=None) -> tuple[str, str | None]:
+        """Returns (text, detected language code or None)."""
         cap = token_cap(len(audio) / SAMPLE_RATE)
+        prompt_lang = None if language == AUTO_LANGUAGE else language
+        out = None
         if hotwords and not getattr(run, "no_hotwords", False):
             try:
-                return model.generate(audio, language=language, hotwords=hotwords,
-                                      max_tokens=cap).text
+                out = model.generate(audio, language=prompt_lang, hotwords=hotwords,
+                                     max_tokens=cap)
             except TypeError as e:   # older mlx-audio: no hotwords argument
                 run.no_hotwords = True
                 print(f"hotwords unsupported ({e}); continuing without", file=sys.stderr, flush=True)
-        return model.generate(audio, language=language, max_tokens=cap).text
+        if out is None:
+            out = model.generate(audio, language=prompt_lang, max_tokens=cap)
+        return out.text, normalize_language(getattr(out, "language", None))
     return run
 
 
@@ -116,8 +145,9 @@ def load_model_fn(model_repo: str):
     return run
 
 
-def fake_model_fn(audio: np.ndarray, language: str, hotwords=None) -> str:
-    """Deterministic stand-in for tests: text encodes length and language."""
+def fake_model_fn(audio: np.ndarray, language: str, hotwords=None) -> tuple[str, str]:
+    """Deterministic stand-in for tests: text encodes length and language;
+    it "detects" Chinese only when asked for it, else English."""
     if os.environ.get("QWEN_FAKE_CRASH_AFTER"):
         fake_model_fn.calls = getattr(fake_model_fn, "calls", 0) + 1
         if fake_model_fn.calls > int(os.environ["QWEN_FAKE_CRASH_AFTER"]):
@@ -126,7 +156,8 @@ def fake_model_fn(audio: np.ndarray, language: str, hotwords=None) -> str:
     if delay:
         time.sleep(delay)
     text = f"fake {len(audio) / SAMPLE_RATE:.1f}s {language}"
-    return f"{text} hw={len(hotwords)}" if hotwords else text
+    detected = "zh" if language == "Chinese" else "en"
+    return (f"{text} hw={len(hotwords)}" if hotwords else text), detected
 
 
 def watch_parent(interval: float = 2.0) -> None:
@@ -189,7 +220,7 @@ def main(argv=None) -> int:
     load_s = time.time() - t0
 
     if args.self_test:
-        text = model_fn(np.zeros(SAMPLE_RATE, dtype=np.float32), DEFAULT_LANGUAGE)
+        text, _ = model_fn(np.zeros(SAMPLE_RATE, dtype=np.float32), DEFAULT_LANGUAGE)
         print(f"[qwen_sidecar] self-test ok: model={args.model} load={load_s:.1f}s "
               f"text={text!r}", file=sys.stderr)
         return 0
