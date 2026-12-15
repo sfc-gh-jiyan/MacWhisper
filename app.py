@@ -682,6 +682,27 @@ class TranscriberApp(rumps.App):
             self._set_model(label)
         return cb
 
+    def _build_language_menu(self):
+        """Language ▸ English / English + 中文 (checkmark on the active one)."""
+        self.item_language = rumps.MenuItem("Language")
+        self.language_items = {}
+        for code, label in LANGUAGE_OPTIONS.items():
+            item = rumps.MenuItem(label, callback=lambda _, c=code: self._set_language(c))
+            item.state = 1 if code == getattr(self, "language", UPGRADE_LANGUAGE) else 0
+            self.language_items[code] = item
+            self.item_language.add(item)
+        return self.item_language
+
+    def _set_language(self, code: str) -> None:
+        """Takes effect from the next recording / meeting (read per request)."""
+        if code not in LANGUAGE_OPTIONS:
+            raise ValueError(f"unknown language: {code}")
+        old, self.language = getattr(self, "language", UPGRADE_LANGUAGE), code
+        for c, item in getattr(self, "language_items", {}).items():
+            item.state = 1 if c == code else 0
+        logger.info("Language switched: %s -> %s", old, code)
+        self._save_config()
+
     def _build_menu(self) -> list:
         settings = rumps.MenuItem("Settings…", callback=self._open_settings, key=",")
         report = rumps.MenuItem("Error Report (7 days)…", callback=self._open_error_report)
@@ -702,6 +723,7 @@ class TranscriberApp(rumps.App):
             rumps.MenuItem("Status: Ready"),
             rumps.separator,
             *[self.model_items[label] for label in ALL_MODEL_KEYS],
+            self._build_language_menu(),
             rumps.separator,
             self.item_meeting,
             rumps.separator,
