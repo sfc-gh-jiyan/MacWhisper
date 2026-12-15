@@ -318,3 +318,48 @@ def test_engine_final_pass_cleans_english_text():
     eng = qwen_engine.QwenEngine()
     eng.backend, eng.started_ok = B(), True
     assert eng.transcribe_final(np.zeros(100), language="en") == "Minimum. Okay so"
+
+
+# ── Step 5: the language used is recorded ──
+
+def test_record_language_codes():
+    assert qb.record_language("en") == "en"
+    assert qb.record_language("en+zh") == "zh"     # existing readers expect "zh"
+    assert qb.record_language(None) == "zh"
+
+
+def test_backend_result_carries_the_language(tmp_path):
+    b = _fake_backend(tmp_path)
+    try:
+        assert b.start(timeout=20)
+        audio = np.zeros(16000, dtype=np.float32)
+        assert b.transcribe(audio, language="en").language == "en"
+        assert b.transcribe(audio, language="en+zh").language == "zh"
+        assert b.transcribe(audio).language == "zh"
+    finally:
+        b.close()
+
+
+@pytest.mark.parametrize("code, want", [("en", "en"), ("en+zh", "zh")])
+def test_dictation_log_records_the_language(tmp_path, code, want):
+    import test_app
+    _app, inst = test_app._correction_app(tmp_path, "hello there")
+    inst.language = code
+    log = tmp_path / "transcripts.jsonl"
+    with patch("app.TRANSCRIPT_LOG", str(log)), patch("app.MEETINGS_DIR", str(tmp_path)), \
+         patch("app.AUDIO_DIR", str(tmp_path / "audio")), patch("app._DATA_DIR", str(tmp_path)), \
+         patch.object(inst, "_auto_paste"), \
+         patch("app.save_enhanced_history") as hist:
+        inst._do_transcribe(test_app._make_frames(5, 1024))
+    assert json.loads(log.read_text().splitlines()[-1])["language"] == want
+    assert hist.call_args.kwargs["language"] == want
+
+
+@pytest.mark.parametrize("code, want", [("en", "en"), ("en+zh", "zh"), (None, "zh")])
+def test_meeting_json_records_the_language(tmp_path, code, want):
+    import meeting
+    s = meeting.MeetingSession(backend=_RecBackend(), language=code)
+    with patch("meeting.MEETINGS_DIR", str(tmp_path)):
+        s._write_files()
+    data = json.loads(next(tmp_path.glob("meeting_*.json")).read_text())
+    assert data["language"] == want

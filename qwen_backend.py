@@ -58,6 +58,11 @@ def sidecar_language(code: str | None) -> str | None:
     return SIDECAR_LANGUAGES[code]
 
 
+def record_language(code: str | None) -> str:
+    """Short code stored in results / logs: "en", else "zh" (what readers saw before)."""
+    return "en" if code == "en" else "zh"
+
+
 def default_python_path(repo_root: str = _REPO_ROOT) -> str:
     return os.path.join(repo_root, ".venv-qwen", "bin", "python")
 
@@ -281,7 +286,8 @@ class QwenSidecarBackend(ASRBackend):
             self.restarts = 0
         logger.debug("Qwen transcribe %.1fs audio in %.2fs (infer %.2fs, language=%s)",
                      duration, time.time() - t0, msg.get("infer_s", 0), language or "default")
-        return TranscriptionResult(text=(msg.get("text") or "").strip(), language="zh")
+        return TranscriptionResult(text=(msg.get("text") or "").strip(),
+                                   language="en" if language == "English" else "zh")
 
     def _ensure_running_locked(self) -> None:
         if self.is_ready:

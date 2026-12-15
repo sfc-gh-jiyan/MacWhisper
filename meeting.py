@@ -1057,6 +1057,7 @@ class MeetingSession:
         json_path = f"{base}.json"
         data = {
             "session_id": self._session_id,
+            "language": "en" if self.language == "en" else "zh",
             "segments": [
                 {
                     "text": s.text,

@@ -2603,7 +2603,7 @@ class TranscriberApp(rumps.App):
             text=text,
             model=model_used,
             duration_s=duration,
-            language="zh",
+            language=qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
         )
 
         # Log transcription result with both offline and real-time text
@@ -2613,6 +2613,7 @@ class TranscriberApp(rumps.App):
             "model": model_used,
             "duration_s": round(duration, 1),
             "text": text,
+            "language": qwen_backend.record_language(getattr(self, "language", UPGRADE_LANGUAGE)),
         }
         if processed.corrections or processed.learned or collapsed:
             log_entry["raw_text"] = raw_text
