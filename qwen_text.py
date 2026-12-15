@@ -177,6 +177,16 @@ def english_cleanup(text: str) -> str:
     return _SENTENCE_START.sub(_capitalize, text)
 
 
+def cleanup_language(setting: str | None, detected: str | None) -> str:
+    """Cleanup to apply to one result. English mode follows what the model
+    detected: Chinese speech keeps the mixed-mode (Chinese) cleanup, so it is
+    shown as spoken; English or unknown gets the English cleanup. Every other
+    setting keeps the mixed-mode cleanup, whatever was detected."""
+    if setting == "en":
+        return "en+zh" if detected == "zh" else "en"
+    return "en+zh"
+
+
 def script_cleanup(text: str, language: str | None = None) -> str:
     """Raw-decode cleanup: English cleanup for "en", else Traditional -> Simplified."""
     if language == "en":

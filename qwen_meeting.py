@@ -55,6 +55,7 @@ class QwenSegmentProcessor:
                  tight: bool = True, language: str | None = None, now=time.monotonic):
         self.backend = backend
         self.language = language   # fixed for the whole meeting ("en" / "en+zh")
+        self.last_language: str | None = None   # detected by the last decode
         self.step = step
         self.min_audio_s = min_audio_s
         self.max_segment_s = max_segment_s
@@ -125,14 +126,18 @@ class QwenSegmentProcessor:
         # No vocabulary in meetings: it raised MER 0.185 -> 0.549 and the list
         # was read out on silence (model comparison, 2026-10-24)
         kw = {"language": self.language} if self.language is not None else {}
-        text = qwen_text.script_cleanup(
-            self.backend.transcribe(self.audio_buffer, hotwords=False, **kw).text or "", self.language)
+        result = self.backend.transcribe(self.audio_buffer, hotwords=False, **kw)
+        self.last_language = getattr(result, "language", None) or None
+        text = qwen_text.script_cleanup(result.text or "", self._cleanup())
         took = self._now() - t0
         self.last_debug = {"engine": "qwen3", "audio_s": round(self.segment_seconds(), 2),
                            "decode_s": round(took, 2)}
-        logger.debug("Qwen meeting: %.1fs segment decoded in %.2fs",
-                     self.segment_seconds(), took)
+        logger.debug("Qwen meeting: %.1fs segment decoded in %.2fs (detected=%s)",
+                     self.segment_seconds(), took, self.last_language)
         return text
+
+    def _cleanup(self) -> str:
+        return qwen_text.cleanup_language(self.language, self.last_language)
 
     def process_iter(self):
         if self.segment_seconds() < self.min_audio_s or self._silent():
@@ -169,7 +174,7 @@ class QwenSegmentProcessor:
         seconds = self.segment_seconds()
         self.reset()
         text = qwen_text.postprocess(raw, strip_filler_words=self.strip_fillers,
-                                     tight=self.tight, language=self.language or "en+zh")
+                                     tight=self.tight, language=self._cleanup())
         logger.info("Qwen meeting segment closed: %.1fs -> %d chars", seconds, len(text))
         self._last_committed_raw = text
         return text
