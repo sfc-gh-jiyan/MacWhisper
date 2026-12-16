@@ -120,7 +120,7 @@ import qwen_sidecar as qs  # noqa: E402
 
 
 def test_sidecar_language_mapping():
-    assert qb.sidecar_language("en") == "English"
+    assert qb.sidecar_language("en") == "auto"
     assert qb.sidecar_language("en+zh") == "Chinese"
     assert qb.sidecar_language(None) is None
     with pytest.raises(ValueError):
@@ -154,7 +154,7 @@ def test_backend_sends_the_language_per_request(tmp_path):
     try:
         assert b.start(timeout=20)
         audio = np.zeros(16000, dtype=np.float32)
-        assert b.transcribe(audio, language="en").text.endswith("English")
+        assert b.transcribe(audio, language="en").text.endswith("auto")   # model detects
         assert b.transcribe(audio, language="en+zh").text.endswith("Chinese")
         assert b.transcribe(audio).text.endswith("Chinese")      # no language: sidecar default
     finally:
@@ -363,3 +363,178 @@ def test_meeting_json_records_the_language(tmp_path, code, want):
         s._write_files()
     data = json.loads(next(tmp_path.glob("meeting_*.json")).read_text())
     assert data["language"] == want
+
+
+# ── English mode: the model detects the language (never translates) ──
+
+def test_english_mode_asks_the_sidecar_to_auto_detect():
+    assert qb.sidecar_language("en") == "auto"
+    assert qb.sidecar_language("en+zh") == "Chinese"      # mixed mode: unchanged
+
+
+def _handle(req_language, model_fn):
+    req = {"id": 1, "cmd": "transcribe", "pcm16_b64": "AAA=", "language": req_language}
+    return qs.handle(req, model_fn)
+
+
+def test_sidecar_auto_passes_no_language_and_returns_the_detection():
+    seen = []
+    resp = _handle("auto", lambda a, language: seen.append(language) or ("你好", "zh"))
+    assert seen == ["auto"]
+    assert resp["text"] == "你好" and resp["language"] == "zh"
+
+
+def test_sidecar_text_only_model_fn_still_works():
+    resp = _handle("Chinese", lambda a, language: "hello")
+    assert resp["text"] == "hello" and resp["language"] is None
+
+
+class _Out:
+    def __init__(self, text, language):
+        self.text, self.language = text, language
+
+
+class _Model:
+    def __init__(self, language, hotwords_ok=True):
+        self.calls, self.out_language, self.hotwords_ok = [], language, hotwords_ok
+
+    def generate(self, audio, **kw):
+        if "hotwords" in kw and not self.hotwords_ok:
+            raise TypeError("unexpected keyword argument 'hotwords'")
+        self.calls.append(kw)
+        return _Out("text", self.out_language)
+
+
+def test_make_run_auto_calls_generate_without_language():
+    m = _Model(["Chinese"])
+    text, lang = qs.make_run(m)(np.zeros(1600, dtype=np.float32), "auto")
+    assert m.calls[0]["language"] is None
+    assert (text, lang) == ("text", "zh")
+
+
+def test_make_run_forced_language_is_unchanged():
+    m = _Model(["Chinese"])
+    qs.make_run(m)(np.zeros(1600, dtype=np.float32), "Chinese")
+    assert m.calls[0]["language"] == "Chinese"
+
+
+def test_make_run_hotword_fallback_keeps_auto():
+    m = _Model(["English"], hotwords_ok=False)
+    text, lang = qs.make_run(m)(np.zeros(1600, dtype=np.float32), "auto", ["Jira"])
+    assert m.calls == [{"language": None, "max_tokens": qs.MIN_TOKENS}] and lang == "en"
+
+
+@pytest.mark.parametrize("raw, want", [
+    (["English"], "en"), (["Chinese"], "zh"), ("Chinese", "zh"),
+    (["Chinese", "English", "Chinese"], "zh"), (["", "English"], "en"),
+    (["Japanese"], "japanese"), (["None"], None), ([], None), (None, None),
+])
+def test_normalize_language(raw, want):
+    assert qs.normalize_language(raw) == want
+
+
+def test_fake_sidecar_detects_english_unless_asked_for_chinese(tmp_path):
+    b = _fake_backend(tmp_path)
+    try:
+        assert b.start(timeout=20)
+        audio = np.zeros(16000, dtype=np.float32)
+        assert b.transcribe(audio, language="en").language == "en"
+        assert b.transcribe(audio, language="en+zh").language == "zh"
+    finally:
+        b.close()
+
+
+@pytest.mark.parametrize("setting, detected, want", [
+    ("en", "en", "en"), ("en", None, "en"), ("en", "", "en"), ("en", "japanese", "en"),
+    ("en", "zh", "en+zh"),
+    ("en+zh", "en", "en+zh"), ("en+zh", "zh", "en+zh"), (None, "en", "en+zh"),
+])
+def test_cleanup_language_follows_the_detection_in_english_mode(setting, detected, want):
+    assert qwen_text.cleanup_language(setting, detected) == want
+
+
+class _Detects:
+    is_ready = True
+
+    def __init__(self, text, language):
+        self.text, self.language = text, language
+
+    def transcribe(self, audio, **kw):
+        return qb.TranscriptionResult(text=self.text, language=self.language)
+
+
+def test_engine_keeps_chinese_speech_in_english_mode(caplog):
+    eng = qwen_engine.QwenEngine()
+    eng.backend, eng.started_ok = _Detects("這是測試。", "zh"), True
+    with caplog.at_level(logging.INFO):
+        assert eng.transcribe_final(np.zeros(100), language="en") == "这是测试。"
+        eng.transcribe_final(np.zeros(100), language="en")
+    assert eng.last_language == "zh"
+    assert sum("kept as Chinese" in r.message for r in caplog.records) == 1
+
+
+def test_engine_english_detection_uses_english_cleanup():
+    eng = qwen_engine.QwenEngine()
+    eng.backend, eng.started_ok = _Detects("minimum。okay so", "en"), True
+    assert eng.transcribe_final(np.zeros(100), language="en") == "Minimum. Okay so"
+    assert eng.last_language == "en"
+
+
+def test_live_loop_cleans_each_chunk_by_its_detection():
+    frames = [np.zeros((16000, 1), dtype=np.int16)]
+    calls = iter([True, True, False])
+    clock = iter(range(0, 100))
+    shown = qwen_engine.run_live_loop(_Detects("這是", "zh"), lambda: frames,
+                                      lambda: next(calls, False), lambda c, t: None,
+                                      language="en", now=lambda: float(next(clock)),
+                                      sleep=lambda s: None)
+    assert shown == "这是"
+
+
+def test_meeting_segment_keeps_chinese_in_english_mode():
+    proc = qwen_meeting.QwenSegmentProcessor(_Detects("這是測試", "zh"), language="en")
+    proc.insert_audio_chunk(np.zeros(16000, dtype=np.float32))
+    assert proc.segment_close() == "这是测试"
+    assert proc.last_language == "zh"
+
+
+def test_record_language_prefers_the_detection_in_english_mode():
+    assert qb.record_language("en", "zh") == "zh"
+    assert qb.record_language("en", None) == "en"
+    assert qb.record_language("en+zh", "en") == "zh"   # mixed mode: unchanged
+
+
+def test_dictation_log_records_the_detected_language(tmp_path):
+    import test_app
+    _app, inst = test_app._correction_app(tmp_path, "hello there")
+    inst.language = "en"
+    inst._qwen.last_language = "zh"
+    log = tmp_path / "transcripts.jsonl"
+    with patch("app.TRANSCRIPT_LOG", str(log)), patch("app.MEETINGS_DIR", str(tmp_path)), \
+         patch("app.AUDIO_DIR", str(tmp_path / "audio")), patch("app._DATA_DIR", str(tmp_path)), \
+         patch.object(inst, "_auto_paste"), \
+         patch("app.save_enhanced_history") as hist:
+        inst._do_transcribe(test_app._make_frames(5, 1024))
+    assert json.loads(log.read_text().splitlines()[-1])["language"] == "zh"
+    assert hist.call_args.kwargs["language"] == "zh"
+
+
+def test_meeting_json_records_the_detected_language(tmp_path):
+    import meeting
+    s = meeting.MeetingSession(backend=_RecBackend(), language="en")
+    s.detected_language = "zh"
+    with patch("meeting.MEETINGS_DIR", str(tmp_path)):
+        s._write_files()
+    data = json.loads(next(tmp_path.glob("meeting_*.json")).read_text())
+    assert data["language"] == "en" and data["detected_language"] == "zh"
+
+
+def test_meeting_final_transcript_keeps_the_detected_language(tmp_path):
+    import meeting
+    s = meeting.MeetingSession(backend=_RecBackend(), language="en")
+    with patch("meeting.MEETINGS_DIR", str(tmp_path)):
+        s.transcript_path = s._write_files()
+        s.detected_language = "zh"
+        s.write_final_transcript("这是", "Qwen3, full pass")
+    data = json.loads(next(tmp_path.glob("meeting_*.json")).read_text())
+    assert data["detected_language"] == "zh"

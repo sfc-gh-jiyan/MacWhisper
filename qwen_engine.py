@@ -36,6 +36,8 @@ class QwenEngine:
         self.started_ok = False   # became ready at least once for this model
         self.last_error = ""
         self.hotwords: list[str] = []
+        self.last_language: str | None = None   # detected by the last final pass
+        self._logged_kept_chinese = False
         self._lock = threading.Lock()
         self._settled = threading.Event()   # set when no start() is in flight
         self._settled.set()
@@ -141,6 +143,7 @@ class QwenEngine:
         if not self.started_ok or self.backend is None:
             raise QwenUnavailable(self.last_error or "Qwen3 engine not started")
         audio = np.asarray(audio, dtype=np.float32)
+        self.last_language = None   # a failed pass must not leave an old detection
         try:
             result = self._transcribe(audio, hotwords, lock_timeout, language)
         except QwenBusy:
@@ -153,8 +156,14 @@ class QwenEngine:
             if not restart():
                 raise
             result = self._transcribe(audio, hotwords, lock_timeout, language)
+        detected = getattr(result, "language", None) or None
+        self.last_language = detected
+        cleanup = qwen_text.cleanup_language(language, detected)
+        if language == "en" and cleanup != "en" and not self._logged_kept_chinese:
+            self._logged_kept_chinese = True
+            logger.info("English mode: speech detected as Chinese — kept as Chinese (not translated)")
         return qwen_text.postprocess(result.text, strip_filler_words=self.strip_fillers,
-                                     tight=self.tight, language=language or "en+zh")
+                                     tight=self.tight, language=cleanup)
 
     def _transcribe(self, audio: np.ndarray, hotwords: bool,
                     lock_timeout: float | None = None, language: str | None = None):
@@ -232,7 +241,9 @@ def run_live_loop(backend, get_frames, is_recording, update, *, step: float = 1.
                 continue
             t0 = now()
             try:
-                text = qwen_text.script_cleanup(backend.transcribe(audio, **kw).text, language)
+                result = backend.transcribe(audio, **kw)
+                text = qwen_text.script_cleanup(result.text, qwen_text.cleanup_language(
+                    language, getattr(result, "language", None)))
             except Exception as e:
                 logger.warning("Qwen live decode failed: %s", e)
                 if on_error:

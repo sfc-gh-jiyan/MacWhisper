@@ -45,8 +45,10 @@ class QwenBusy(QwenUnavailable):
     """
 
 
-# App language setting (Language menu) -> the language Qwen3 is asked to write
-SIDECAR_LANGUAGES = {"en": "English", "en+zh": "Chinese"}
+# App language setting (Language menu) -> the language Qwen3 is asked to write.
+# "en" asks for none ("auto"): forcing "English" made the model translate
+# Chinese speech; without a prompt it detects the language and transcribes.
+SIDECAR_LANGUAGES = {"en": "auto", "en+zh": "Chinese"}
 
 
 def sidecar_language(code: str | None) -> str | None:
@@ -58,9 +60,21 @@ def sidecar_language(code: str | None) -> str | None:
     return SIDECAR_LANGUAGES[code]
 
 
-def record_language(code: str | None) -> str:
-    """Short code stored in results / logs: "en", else "zh" (what readers saw before)."""
-    return "en" if code == "en" else "zh"
+def record_language(code: str | None, detected: str | None = None) -> str:
+    """Short code stored in results / logs. English mode: the detected language
+    when known, else "en"; otherwise "zh" (what readers saw before)."""
+    if code == "en":
+        return detected or "en"
+    return "zh"
+
+
+def result_language(requested: str | None, detected: str | None) -> str:
+    """TranscriptionResult.language: the detection for an "auto" request,
+    "en" when the model (or an older sidecar) gave none; "zh" for a forced
+    Chinese request (mixed mode, unchanged); "en" for a forced English one."""
+    if requested == "auto":
+        return detected or "en"
+    return "en" if requested == "English" else "zh"
 
 
 def default_python_path(repo_root: str = _REPO_ROOT) -> str:
@@ -227,8 +241,8 @@ class QwenSidecarBackend(ASRBackend):
     ) -> TranscriptionResult:
         """Transcribe via the sidecar. Raises QwenUnavailable on any failure.
 
-        `language` is the app setting ("en" -> English output, "en+zh" ->
-        Chinese, which keeps code-switched English verbatim); it is sent with
+        `language` is the app setting ("en" -> the model detects the language,
+        "en+zh" -> Chinese, which keeps code-switched English verbatim); it is sent with
         this request only, so a Language menu change needs no sidecar restart.
         None leaves the sidecar default (Chinese). `initial_prompt` is kept for
         the ASRBackend interface and ignored.
@@ -284,10 +298,12 @@ class QwenSidecarBackend(ASRBackend):
                 and time.monotonic() - self._ready_since >= self.healthy_reset_s):
             logger.info("Qwen sidecar healthy again — restart budget refilled")
             self.restarts = 0
-        logger.debug("Qwen transcribe %.1fs audio in %.2fs (infer %.2fs, language=%s)",
-                     duration, time.time() - t0, msg.get("infer_s", 0), language or "default")
+        detected = msg.get("language")
+        logger.debug("Qwen transcribe %.1fs audio in %.2fs (infer %.2fs, language=%s, detected=%s)",
+                     duration, time.time() - t0, msg.get("infer_s", 0), language or "default",
+                     detected)
         return TranscriptionResult(text=(msg.get("text") or "").strip(),
-                                   language="en" if language == "English" else "zh")
+                                   language=result_language(language, detected))
 
     def _ensure_running_locked(self) -> None:
         if self.is_ready:

@@ -193,10 +193,10 @@ Push to Talk 需要三项 macOS 权限，Meeting Mode 还需要第四项。都�
 
 菜单栏 → **Language ▸ English / English + 中文**（当前选项打勾）。一个开关同时作用于按住录音（Hold-to-Record）、实时字幕和会议模式（包括会议结束后的整体重新转录）。切换从下一次录音或会议开始生效，不用重启；正在进行的会议保持开始时的语言。
 
-- **English** — 让 Qwen3 输出英文。只做基础整理：标点换成英文标点（`minimum。Okay` → `Minimum. Okay`）、多余空格合并、句首字母大写。代价：中文语音会被翻译成英文或者变成乱码。
+- **English** — 由 Qwen3 自己识别语言。英文语音按英文整理：标点换成英文标点（`minimum。Okay` → `Minimum. Okay`）、多余空格合并、句首字母大写。中文语音保留为中文（不会被翻译）。中英混在一句里时，按这句的主要语言处理。
 - **English + 中文** — 原来的模式：以中文为主，中英混说时英文按原样保留。
 
-新安装默认 **English**。升级时，已有的 `config.json` 里如果没有语言设置，会保持 **English + 中文**（和以前一样）。设置保存为 `"language": "en"` 或 `"en+zh"`。模型和菜单名称不变。转录日志和会议文件记录 `"language": "en"` 或 `"zh"`。
+新安装默认 **English**。升级时，已有的 `config.json` 里如果没有语言设置，会保持 **English + 中文**（和以前一样）。设置保存为 `"language": "en"` 或 `"en+zh"`。模型和菜单名称不变。转录日志和会议文件记录 `"language": "en"` 或 `"zh"`；English 模式下日志记录识别出的语言，会议文件另加 `"detected_language"`。
 
 Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移（Whisper Large → Qwen3 1.7B，其他 → 0.6B）。部分以前的 Qwen3 与 Whisper 对比数据在 [更新日志](CHANGELOG.md) 的 0.7.3 里（历史数据）。
 
