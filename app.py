@@ -244,6 +244,11 @@ QWEN_MODEL_OPTIONS = {
 ALL_MODEL_OPTIONS = dict(QWEN_MODEL_OPTIONS)
 ALL_MODEL_KEYS = list(ALL_MODEL_OPTIONS.keys())
 DEFAULT_QWEN_MODEL = QWEN_MODEL_OPTIONS["Qwen3 0.6B (Fast, zh+en)"]
+# English mode (Language ▸ English) uses NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0):
+# English-only and faster; "English + 中文" keeps the selected Qwen3 model.
+PARAKEET_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
+PARAKEET_LABEL = "Parakeet v2 (English mode)"
+ENGLISH_MODE_NOTE = "English mode uses Parakeet v2"
 
 
 _flag_listener_cache: dict = {}
@@ -697,11 +702,52 @@ class TranscriberApp(rumps.App):
         """Takes effect from the next recording / meeting (read per request)."""
         if code not in LANGUAGE_OPTIONS:
             raise ValueError(f"unknown language: {code}")
+        old_model = self._asr_model() if hasattr(self, "qwen_model") else None
         old, self.language = getattr(self, "language", UPGRADE_LANGUAGE), code
         for c, item in getattr(self, "language_items", {}).items():
             item.state = 1 if c == code else 0
         logger.info("Language switched: %s -> %s", old, code)
+        self._parakeet_failed = False          # a new switch tries Parakeet again
+        self._switch_asr_model(old_model)
         self._save_config()
+
+    def _switch_asr_model(self, old_model: str) -> None:
+        """Reload the sidecar when the language changed the model (one model loaded)."""
+        if old_model is None:      # not fully set up (no model chosen yet)
+            return
+        new_model = self._asr_model()
+        if new_model == old_model:
+            return
+        logger.info("ASR model for language %s: %s -> %s", self.language, old_model, new_model)
+        self._qwen_alerted = False
+        self._start_qwen()
+        refresh = getattr(self, "_refresh_settings", None)
+        self._refresh_model_menu()
+        if refresh:
+            refresh()
+
+    def _parakeet_load_failed(self, err: str) -> bool:
+        """Parakeet could not load (offline, …): use the selected Qwen3 model in
+        English mode (auto-detect). True if this was a Parakeet failure."""
+        if self._asr_model() != PARAKEET_MODEL:
+            return False
+        logger.error("English model %s failed to load (%s) — falling back to %s",
+                     PARAKEET_MODEL, err, self.qwen_model)
+        self._parakeet_failed = True
+        self._notify("MacWhisper", "Could not load the English model — using Qwen3 in English mode",
+                     str(err or "")[:200])
+        self._start_qwen()
+        return True
+
+    def _note_empty_english(self, text: str, model: str | None) -> None:
+        """Parakeet heard no English (e.g. Chinese speech): say so, paste nothing."""
+        from model_revisions import model_family
+        if text or model_family(model or "") != "parakeet":
+            return
+        logger.warning("English mode: Parakeet returned no text (no English speech?)")
+        self._set_status("No English speech recognised")
+        self._notify("MacWhisper", "No English speech recognised (English mode)",
+                     "Switch Language to English + 中文 for Chinese speech")
 
     def _build_menu(self) -> list:
         settings = rumps.MenuItem("Settings…", callback=self._open_settings, key=",")
@@ -1052,9 +1098,19 @@ class TranscriberApp(rumps.App):
         meeting = self.shortcuts.get("meeting") or []
         _overlay.meeting_stop_hint = shortcuts.display(meeting[0]) if meeting else ""
 
+    def _asr_model(self) -> str:
+        """Model the sidecar should run: Parakeet in English mode (unless it failed
+        to load), else the selected Qwen3 model (qwen_model is never changed here)."""
+        if (getattr(self, "language", UPGRADE_LANGUAGE) == "en"
+                and not getattr(self, "_parakeet_failed", False)):
+            return PARAKEET_MODEL
+        return self.qwen_model
+
     def _active_model_label(self) -> str:
         """Menu label of the engine/model actually selected."""
         repo = self.qwen_model if self.engine == "qwen" else self.current_model
+        if self.engine == "qwen" and self._asr_model() == PARAKEET_MODEL:
+            return PARAKEET_LABEL
         for label, r in ALL_MODEL_OPTIONS.items():
             if r == repo:
                 return label
@@ -1065,9 +1121,15 @@ class TranscriberApp(rumps.App):
         qwen = getattr(self, "_qwen", None)
         qwen_down = (self.engine == "qwen" and qwen is not None
                      and not qwen.is_ready and bool(qwen.last_error))
+        parakeet = active == PARAKEET_LABEL
         for k, item in getattr(self, "model_items", {}).items():
             prefix = "✅" if k == active else "  "
             suffix = " — unavailable (restarting…)" if (k == active and qwen_down) else ""
+            if parakeet:   # English mode ignores the Qwen3 choice (kept for English + 中文)
+                suffix = f" — {ENGLISH_MODE_NOTE}{' (restarting…)' if qwen_down else ''}"
+                item.set_callback(None)
+            elif item.callback is None:
+                item.set_callback(self._make_model_callback(k))
             item.title = f"{prefix} {k}{suffix}"
 
     def _set_model(self, label):
@@ -1192,16 +1254,21 @@ class TranscriberApp(rumps.App):
             self._qwen = qwen_engine.QwenEngine(strip_fillers=self.qwen_strip_fillers,
                                                 tight=self.qwen_tight_spacing)
             self._sync_hotwords()
-        repo = self.qwen_model
-        self._set_status("Loading Qwen3...")
+        repo = self._asr_model()
+        parakeet = repo == PARAKEET_MODEL
+        self._set_status("Loading Parakeet v2 (first use downloads ~2.5 GB)..." if parakeet
+                         else "Loading Qwen3...")
+        logger.info("Starting ASR sidecar: %s (language=%s)", repo,
+                    getattr(self, "language", UPGRADE_LANGUAGE))
 
         def done(ok, err):
-            if self.engine != "qwen" or repo != self.qwen_model:
+            if self.engine != "qwen" or repo != self._asr_model():
                 return  # user switched again meanwhile
             if ok:
                 logger.info("Qwen3 ready: %s", repo)
-                self._set_status(f"Ready — Qwen3 {'1.7B' if '1.7B' in repo else '0.6B'}")
-            else:
+                self._set_status("Ready — Parakeet v2 (English)" if parakeet else
+                                 f"Ready — Qwen3 {'1.7B' if '1.7B' in repo else '0.6B'}")
+            elif not (parakeet and self._parakeet_load_failed(err)):
                 self._qwen_failed(f"Qwen3 could not start ({err})")
             self._on_main(self._refresh_model_menu)
 
@@ -1470,7 +1537,7 @@ class TranscriberApp(rumps.App):
         """Meeting recovery: wait for a first load, otherwise restart the sidecar."""
         qwen = self._qwen
         if not qwen.started_ok:
-            return qwen.wait_ready(QWEN_WAIT_S) or qwen.start(self.qwen_model)
+            return qwen.wait_ready(QWEN_WAIT_S) or qwen.start(self._asr_model())
         return bool(qwen.backend.restart())
 
     def _stop_meeting(self):
@@ -1617,9 +1684,9 @@ class TranscriberApp(rumps.App):
             logger.warning("Meeting final pass started: %.0fs audio (Qwen3)", duration)
             qwen = self._qwen
             if not qwen.started_ok and not qwen.wait_ready(QWEN_WAIT_S) \
-                    and not qwen.start(self.qwen_model):
+                    and not qwen.start(self._asr_model()):
                 raise QwenUnavailable(qwen.last_error or "Qwen3 did not finish loading")
-            label = next((k for k, v in QWEN_MODEL_OPTIONS.items()
+            label = next((k for k, v in {**QWEN_MODEL_OPTIONS, PARAKEET_LABEL: PARAKEET_MODEL}.items()
                           if v == self._qwen.model_repo), "Qwen3")
             engine = f"{label.split(' (')[0]}, full pass"
             t0 = time.time()
@@ -1730,7 +1797,11 @@ class TranscriberApp(rumps.App):
         self._log_subtitle_live(confirmed, unconfirmed, debug or {}, mode="meeting")
 
     def _cycle_model(self):
-        current_idx = ALL_MODEL_KEYS.index(self._active_model_label())
+        label = self._active_model_label()
+        if label not in ALL_MODEL_KEYS:     # English mode (Parakeet): cycle the Qwen3 choice
+            label = next((k for k, v in QWEN_MODEL_OPTIONS.items() if v == self.qwen_model),
+                         ALL_MODEL_KEYS[0])
+        current_idx = ALL_MODEL_KEYS.index(label)
         next_idx = (current_idx + 1) % len(ALL_MODEL_KEYS)
         self._set_model(ALL_MODEL_KEYS[next_idx])
 
@@ -2405,7 +2476,7 @@ class TranscriberApp(rumps.App):
                 if not qwen.wait_ready(QWEN_WAIT_S):
                     # A start that just failed is not retried for every dictation
                     recent = time.monotonic() - getattr(self, "_qwen_start_failed_at", -1e9) < 60
-                    if recent or not qwen.start(self.qwen_model):
+                    if recent or not qwen.start(self._asr_model()):
                         self._qwen_start_failed_at = time.monotonic()
                         raise QwenUnavailable(qwen.last_error or "Qwen3 did not finish loading")
             t0 = time.time()
@@ -2416,6 +2487,7 @@ class TranscriberApp(rumps.App):
                     qwen.transcribe_final(audio_float, retry=True, hotwords=False,
                                           language=language))
             self._qwen_recovered()
+            self._note_empty_english(text, getattr(qwen, "model_repo", None) or model)
             print(f"[INFO] Final transcription (Qwen3): {time.time() - t0:.1f}s "
                   f"for {duration:.1f}s audio")
             print(f"[INFO] Result: {text}")

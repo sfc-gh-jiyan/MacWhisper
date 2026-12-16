@@ -184,6 +184,9 @@ All shortcuts are defaults and can be changed in Settings: click a shortcut, pre
 |---|---|---|
 | **Qwen3 0.6B (Fast, zh+en)** | `mlx-community/Qwen3-ASR-0.6B-bf16` | Default |
 | **Qwen3 1.7B (Best, zh+en)** | `mlx-community/Qwen3-ASR-1.7B-bf16` | More accurate, slower |
+| (Language ▸ English) | `mlx-community/parakeet-tdt-0.6b-v2` | English mode only, see below |
+
+**Parakeet TDT 0.6B v2** by NVIDIA ([nvidia/parakeet-tdt-0.6b-v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed CC-BY-4.0; MLX conversion by mlx-community) is used for English mode. It is not installed by `make qwen-setup`: about 2.5 GB downloads the first time you switch to English (the status shows "Loading Parakeet v2…"). If it cannot load (for example offline), MacWhisper says so and uses the selected Qwen3 model in English mode instead.
 
 **Pinned versions.** Each model above, and the Qwen3-4B LLM, loads a fixed Hugging Face commit listed in `model_revisions.py`, so an upstream change never reaches you silently. A model you set yourself (`MACWHISPER_QWEN_MODEL` or `qwen_model`) loads the latest files and logs a warning. To update a pin, copy the new commit from `~/.cache/huggingface/hub/models--<org>--<name>/refs/main` into `MODEL_REVISIONS`.
 
@@ -191,12 +194,12 @@ Switch with **⌃⇧M** or the menu. Qwen3 runs in its own process (`.venv-qwen`
 
 ### Language
 
-Menu bar → **Language ▸ English / English + 中文** (checkmark on the active one). One switch covers Hold-to-Record, Live Subtitles and Meeting Mode, including the meeting final pass. A change applies from the next recording or meeting; no restart, and a running meeting keeps the language it started with.
+Menu bar → **Language ▸ English / English + 中文** (checkmark on the active one). One switch covers Hold-to-Record, Live Subtitles and Meeting Mode, including the meeting final pass. A change applies from the next recording or meeting; no restart. Because the two modes use different models, switching reloads the speech model in the background (one model is loaded at a time). Start a meeting in the mode you want.
 
-- **English** — Qwen3 detects the language itself. English speech gets English formatting: ASCII punctuation (`minimum。Okay` → `Minimum. Okay`), single spaces, a capital letter at each sentence start. Chinese speech is kept as Chinese (not translated). A sentence mixing both is labelled by its main language.
+- **English** — runs Parakeet v2, an English-only model (3–4× faster than Qwen3 1.7B). Its output is already punctuated and capitalised; the English cleanup (ASCII punctuation, single spaces, sentence capitals) still runs. **Chinese speech produces no text**: nothing is pasted, a notification says "No English speech recognised (English mode)", and the attempt is still logged. Use **English + 中文** for Chinese. The Qwen3 menu items are greyed out in this mode; your Qwen3 choice is kept for English + 中文. (Fallback when Parakeet cannot load: Qwen3 detects the language itself and keeps Chinese speech as Chinese.)
 - **English + 中文** — the original mode: Chinese-first output that keeps code-switched English as spoken.
 
-New installs start in **English**. When you upgrade, an existing `config.json` without a language setting stays on **English + 中文** (today's behaviour). The setting is saved as `"language": "en"` or `"en+zh"`. The models and their menu names are unchanged. Transcript logs and meeting files record `"language": "en"` or `"zh"`; in English mode the log records the detected language and meeting files add `"detected_language"`.
+New installs start in **English**. When you upgrade, an existing `config.json` without a language setting stays on **English + 中文** (today's behaviour). The setting is saved as `"language": "en"` or `"en+zh"`. The Qwen3 models and their menu names are unchanged. Transcript logs and meeting files record `"language": "en"` or `"zh"`; in English mode the log records the detected language and meeting files add `"detected_language"`.
 
 Whisper was removed in 0.8.0. An old `"engine": "whisper"` setting is migrated automatically (Whisper Large → Qwen3 1.7B, otherwise 0.6B). Some earlier Qwen3 vs Whisper measurements are in the [changelog](CHANGELOG.md) under 0.7.3 (historical).
 

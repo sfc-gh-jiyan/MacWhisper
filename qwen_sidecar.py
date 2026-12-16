@@ -1,4 +1,4 @@
-"""Qwen3-ASR sidecar process for MacWhisper.
+"""ASR sidecar process for MacWhisper (Qwen3-ASR, or Parakeet for English mode).
 
 Runs inside the isolated .venv-qwen (mlx-audio + newer mlx) so the app's own
 venv stays free of the ML stack. The app talks to it over stdin/stdout
@@ -117,8 +117,33 @@ def token_cap(audio_s: float) -> int:
     return int(max(MIN_TOKENS, audio_s * TOKENS_PER_AUDIO_S))
 
 
-def make_run(model):
+# Parakeet decodes the whole input at once unless chunked; long audio (meeting
+# final pass) is split into overlapping chunks to bound memory.
+PARAKEET_CHUNK_S = 120
+PARAKEET_OVERLAP_S = 15
+
+
+def _to_mx(audio: np.ndarray):
+    import mlx.core as mx   # Parakeet's generate() takes a path or an mx.array, not numpy
+    return mx.array(audio)
+
+
+def make_parakeet_run(model, to_array=_to_mx):
+    """model_fn for Parakeet: English only, so language and hotwords are ignored."""
+    def run(audio: np.ndarray, language: str, hotwords=None) -> tuple[str, str | None]:
+        kw = {}
+        if len(audio) / SAMPLE_RATE > PARAKEET_CHUNK_S:
+            kw = {"chunk_duration": PARAKEET_CHUNK_S, "overlap_duration": PARAKEET_OVERLAP_S}
+        text = (getattr(model.generate(to_array(audio), **kw), "text", "") or "").strip()
+        return text, ("en" if text else None)
+    return run
+
+
+def make_run(model, family: str = "qwen3", to_array=_to_mx):
     """model_fn for a loaded mlx-audio model, with a token budget per request."""
+    if family == "parakeet":
+        return make_parakeet_run(model, to_array)
+
     def run(audio: np.ndarray, language: str, hotwords=None) -> tuple[str, str | None]:
         """Returns (text, detected language code or None)."""
         cap = token_cap(len(audio) / SAMPLE_RATE)
@@ -139,8 +164,11 @@ def make_run(model):
 
 def load_model_fn(model_repo: str):
     from mlx_audio.stt.utils import load
-    from model_revisions import revision_for
-    run = make_run(load(model_repo, revision=revision_for(model_repo)))
+    from model_revisions import model_family, revision_for
+    family = model_family(model_repo)
+    print(f"[qwen_sidecar] loading {model_repo} (family={family})", file=sys.stderr, flush=True)
+    model = load(model_repo, revision=revision_for(model_repo))
+    run = make_run(model, family) if family != "qwen3" else make_run(model)
     run(np.zeros(SAMPLE_RATE, dtype=np.float32), DEFAULT_LANGUAGE)  # warm Metal kernels
     return run
 
