@@ -180,13 +180,15 @@ Push to Talk 需要三项 macOS 权限，Meeting Mode 还需要第四项。都�
 
 ## 模型
 
-| 菜单名称 | 模型 | 说明 |
-|---|---|---|
-| **Qwen3 0.6B (Fast, zh+en)** | `mlx-community/Qwen3-ASR-0.6B-bf16` | 默认 |
-| **Qwen3 1.7B (Best, zh+en)** | `mlx-community/Qwen3-ASR-1.7B-bf16` | 更准，较慢 |
-| （Language ▸ English） | `mlx-community/parakeet-tdt-0.6b-v2` | 仅 English 模式，见下文 |
+选择模型的同时也选择了语言：
 
-English 模式使用 NVIDIA 的 **Parakeet TDT 0.6B v2**（[nvidia/parakeet-tdt-0.6b-v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)，CC-BY-4.0 许可；MLX 版本由 mlx-community 转换）。`make qwen-setup` 不会安装它：第一次切到 English 时下载约 2.5 GB（状态显示 "Loading Parakeet v2…"）。如果加载失败（比如离线），MacWhisper 会提示，并在 English 模式下改用所选的 Qwen3 模型。
+| 菜单名称 | 模型 | 语言 |
+|---|---|---|
+| **Qwen3 0.6B — English + 中文 (Fast)** | `mlx-community/Qwen3-ASR-0.6B-bf16` | English + 中文 |
+| **Qwen3 1.7B — English + 中文 (Best)** | `mlx-community/Qwen3-ASR-1.7B-bf16` | English + 中文，更准，较慢 |
+| **Parakeet v2 — English only (Fast)** | `mlx-community/parakeet-tdt-0.6b-v2` | 仅英文 |
+
+**Parakeet TDT 0.6B v2** 来自 NVIDIA（[nvidia/parakeet-tdt-0.6b-v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)，CC-BY-4.0 许可；MLX 版本由 mlx-community 转换）。`make qwen-setup` 不会安装它：第一次选它时下载约 2.5 GB（状态显示 "Downloading Parakeet v2 (~2.5 GB, first use)…"）。如果加载失败（比如离线），MacWhisper 会提示，并改用你上次选的 Qwen3 模型（由它自己识别语言）。
 
 **固定版本。** 上面的模型和 Qwen3-4B LLM 都按 `model_revisions.py` 里固定的 Hugging Face commit 加载，上游改动不会悄悄生效。你自己指定的模型（`MACWHISPER_QWEN_MODEL` 或 `qwen_model`）加载最新文件并记录一条警告。要更新固定版本，把 `~/.cache/huggingface/hub/models--<org>--<name>/refs/main` 里的新 commit 复制到 `MODEL_REVISIONS`。
 
@@ -194,12 +196,12 @@ English 模式使用 NVIDIA 的 **Parakeet TDT 0.6B v2**（[nvidia/parakeet-tdt-
 
 ### 语言
 
-菜单栏 → **Language ▸ English / English + 中文**（当前选项打勾）。一个开关同时作用于按住录音（Hold-to-Record）、实时字幕和会议模式（包括会议结束后的整体重新转录）。切换从下一次录音或会议开始生效，不用重启。两种模式用不同的模型，所以切换会在后台重新加载语音模型（同一时间只加载一个）。请在想要的模式下开始会议。
+没有单独的语言菜单，由模型菜单决定（所选模型打勾）。这个选择同时作用于按住录音（Hold-to-Record）、实时字幕和会议模式（包括会议结束后的整体重新转录），从下一次录音或会议开始生效，不用重启。换模型会在后台重新加载（同一时间只加载一个模型）。请先选好模型再开始会议。
 
-- **English** — 使用只支持英文的 Parakeet v2（比 Qwen3 1.7B 快 3–4 倍）。输出本身已带标点和大小写，英文整理（英文标点、合并空格、句首大写）照常执行。**中文语音不会产生文字**：不粘贴，弹出通知 "No English speech recognised (English mode)"，这次录音仍会记入日志。说中文请用 **English + 中文**。此模式下 Qwen3 菜单项变灰；你选的 Qwen3 模型会保留给 English + 中文。（Parakeet 加载失败时的回退：由 Qwen3 自己识别语言，中文语音保留为中文。）
-- **English + 中文** — 原来的模式：以中文为主，中英混说时英文按原样保留。
+- **Parakeet v2 — English only** — 比 Qwen3 1.7B 快 3–4 倍。输出本身已带标点和大小写，英文整理（英文标点、合并空格、句首大写）照常执行。**中文语音不会产生文字**：不粘贴，弹出通知 "No English speech recognised (English mode)"，这次录音仍会记入日志。说中文请选 Qwen3 模型。你上次选的 Qwen3 模型会保留。
+- **Qwen3 — English + 中文** — 原来的模式：以中文为主，中英混说时英文按原样保留。
 
-新安装默认 **English**。升级时，已有的 `config.json` 里如果没有语言设置，会保持 **English + 中文**（和以前一样）。设置保存为 `"language": "en"` 或 `"en+zh"`。Qwen3 模型和菜单名称不变。转录日志和会议文件记录 `"language": "en"` 或 `"zh"`；English 模式下日志记录识别出的语言，会议文件另加 `"detected_language"`。
+新安装默认 **Parakeet v2 — English only**。升级时保留当前模型：保存的 `"language": "en"` 选中 Parakeet v2；`"en+zh"` 或没有语言设置时选中你保存的 Qwen3 模型（`qwen_model`）。配置里仍保存 `"language": "en"` / `"en+zh"` 和 `qwen_model`（上次选的 Qwen3 模型）。转录日志和会议文件记录 `"language": "en"` 或 `"zh"`；English 模式下日志记录识别出的语言，会议文件另加 `"detected_language"`。
 
 Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移（Whisper Large → Qwen3 1.7B，其他 → 0.6B）。部分以前的 Qwen3 与 Whisper 对比数据在 [更新日志](CHANGELOG.md) 的 0.7.3 里（历史数据）。
 
@@ -222,7 +224,7 @@ Whisper 已在 0.8.0 移除。旧的 `"engine": "whisper"` 设置会自动迁移
 }
 ```
 
-- `language` — `en`（English）或 `en+zh`（English + 中文），见 [语言](#语言)。
+- `language` — `en`（选中 Parakeet v2）或 `en+zh`（选中 Qwen3 模型），由模型菜单设置，见 [语言](#语言)。
 - `qwen_strip_fillers` — 去掉单独的 嗯 / 呃 / um（不会去掉词里的字，比如 额外）。
 - `qwen_tight_spacing` — 中英文之间不加空格（`这个commit的情况`）。
 - `collapse_repeats` — 去掉口吃式重复；有意的重复会保留，只把失控的循环（6 次及以上）缩成一次。
