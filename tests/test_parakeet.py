@@ -1,6 +1,6 @@
 """Parakeet TDT 0.6B v2 for English mode — pin, model family, sidecar run, app selection."""
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 

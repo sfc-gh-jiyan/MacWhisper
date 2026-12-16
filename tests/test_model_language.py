@@ -164,7 +164,7 @@ def test_parakeet_cached_checks_the_pinned_snapshot(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
     assert app.parakeet_cached() is False
     snap = (tmp_path / "models--mlx-community--parakeet-tdt-0.6b-v2" / "snapshots"
-            / app.revision_for(app.PARAKEET_MODEL))
+            / __import__("model_revisions").revision_for(app.PARAKEET_MODEL))
     snap.mkdir(parents=True)
     assert app.parakeet_cached() is False        # empty snapshot = not downloaded
     (snap / "config.json").write_text("{}")

@@ -1543,10 +1543,11 @@ def test_whisper_config_migrates_to_closest_qwen_model():
                                     "qwen_model": q17}) == q17
 
 
-def test_model_menu_lists_only_qwen():
+def test_model_menu_lists_qwen_and_parakeet_only():
     import app
     labels = list(app.ALL_MODEL_OPTIONS)
-    assert len(labels) == 2 and all("Qwen3" in l for l in labels)
+    assert len(labels) == 3 and all("Qwen3" in l for l in labels[:2])
+    assert labels[2] == app.PARAKEET_LABEL
     assert not any("whisper" in r for r in app.ALL_MODEL_OPTIONS.values())
 
 
