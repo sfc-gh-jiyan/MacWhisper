@@ -2006,7 +2006,7 @@ def test_set_model_refreshes_settings_window():
     inst._settings = MagicMock()
     inst._set_status = MagicMock()
     inst._start_qwen = MagicMock()
-    inst._set_model("Qwen3 1.7B (Best, zh+en)")
+    inst._set_model("Qwen3 1.7B — English + 中文 (Best)")
     inst._settings.refresh.assert_called_once()
 
 
