@@ -23,7 +23,7 @@ class FakeApp:
         self.engine = "qwen"
         self.calls = []
         self.saved = 0
-        self.model_label = "Qwen3 0.6B (Fast, zh+en)"
+        self.model_label = "Qwen3 0.6B — English + 中文 (Fast)"
         self.paste_style = "original"
         self.custom_style = ""
         self.collapse_repeats = True
@@ -107,7 +107,7 @@ def test_prefs_without_handler_use_set_pref():
 def test_model_choice():
     app = FakeApp()
     m = sw.SettingsModel(app)
-    assert m.model_label() == "Qwen3 0.6B (Fast, zh+en)"
+    assert m.model_label() == "Qwen3 0.6B — English + 中文 (Fast)"
     m.set_model("Large (Best)")
     assert app.calls == [("model", "Large (Best)")]
     m.set_model("Large (Best)")                    # unchanged -> no reload
@@ -276,7 +276,7 @@ def test_not_recording_passes_events_through():
 # ── real AppKit window (catches selector / PyObjC mistakes) ──
 
 LABELS = ["Small (Fast)", "Medium (Accurate)", "Large (Best)",
-          "Qwen3 0.6B (Fast, zh+en)", "Qwen3 1.7B (Best, zh+en)"]
+          "Qwen3 0.6B — English + 中文 (Fast)", "Qwen3 1.7B — English + 中文 (Best)"]
 
 
 @pytest.fixture
@@ -297,11 +297,31 @@ def test_real_window_has_all_controls(real_window):
     app, win = real_window
     assert len(win._checkboxes) == len(sw.TOGGLES)
     assert win._popup.numberOfItems() == 5
-    assert win._popup.titleOfSelectedItem() == "Qwen3 0.6B (Fast, zh+en)"
+    assert win._popup.titleOfSelectedItem() == "Qwen3 0.6B — English + 中文 (Fast)"
     assert len(win._record_buttons) == 1 + 3 * sw.SLOTS     # PTT + meeting, model, subtitles
     assert win._record_buttons[("meeting", 0)].title() == "⌃⌥M"
     assert win._record_buttons[("meeting", 1)].title() == "⌃⇧F8"
     assert win._record_buttons[("cycle_model", 1)].title() == "Add…"
+
+
+def test_real_window_lists_the_app_models_and_selects_parakeet():
+    pytest.importorskip("AppKit")
+    import app as mw
+    from AppKit import NSApplication
+    NSApplication.sharedApplication()
+    fake = FakeApp()
+    fake._shortcuts_paused = False
+    fake.model_label = mw.PARAKEET_LABEL
+    win = sw.SettingsWindow(fake, mw.ALL_MODEL_KEYS)
+    win._build()
+    win.refresh()
+    try:
+        titles = [win._popup.itemTitleAtIndex_(i) for i in range(win._popup.numberOfItems())]
+        assert titles == mw.ALL_MODEL_KEYS
+        assert "Parakeet v2 — English only (Fast)" in titles
+        assert win._popup.titleOfSelectedItem() == "Parakeet v2 — English only (Fast)"
+    finally:
+        win.window.close()
 
 
 def test_real_checkbox_click_reaches_app(real_window):

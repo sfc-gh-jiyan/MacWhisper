@@ -1,6 +1,6 @@
 """Parakeet TDT 0.6B v2 for English mode — pin, model family, sidecar run, app selection."""
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 
@@ -100,33 +100,10 @@ def test_english_mode_falls_back_after_load_failure():
     assert inst._asr_model() == QWEN_17
 
 
-def test_active_label_reports_parakeet():
-    assert _app("en")._active_model_label() == app.PARAKEET_LABEL
-    assert "1.7B" in _app("en+zh")._active_model_label()
 
 
-def test_set_language_switches_model_and_back_restores_qwen(tmp_path):
-    inst = _app("en+zh")
-    inst._start_qwen = MagicMock()
-    inst._refresh_model_menu = MagicMock()
-    inst._refresh_settings = MagicMock()
-    inst._set_status = MagicMock()
-    with patch("app.CONFIG_PATH", str(tmp_path / "c.json")), \
-            patch.object(app.TranscriberApp, "_save_config"):
-        inst._set_language("en")
-        assert inst._start_qwen.call_count == 1 and inst._asr_model() == app.PARAKEET_MODEL
-        inst._set_language("en+zh")
-        assert inst._start_qwen.call_count == 2
-    assert inst.qwen_model == QWEN_17 and inst._asr_model() == QWEN_17
 
 
-def test_set_language_same_model_does_not_reload():
-    inst = _app("en")
-    inst._start_qwen = MagicMock()
-    inst._refresh_model_menu = MagicMock()
-    with patch.object(app.TranscriberApp, "_save_config"):
-        inst._set_language("en")
-    inst._start_qwen.assert_not_called()
 
 
 def test_parakeet_load_failure_falls_back_to_qwen(caplog):
@@ -158,25 +135,3 @@ def test_empty_english_result_notifies():
     inst._note_empty_english("Hello", PARAKEET)
     inst._note_empty_english("", QWEN_17)
     inst._notify.assert_not_called()
-
-
-def test_model_menu_in_english_mode_disables_qwen_items():
-    import rumps
-    inst = _app("en")
-    inst.model_items = {k: rumps.MenuItem(k, callback=lambda _: None) for k in app.ALL_MODEL_KEYS}
-    inst._refresh_model_menu()
-    for item in inst.model_items.values():
-        assert item.callback is None and app.ENGLISH_MODE_NOTE in item.title
-    inst.language = "en+zh"
-    inst._refresh_model_menu()
-    assert all(i.callback is not None for i in inst.model_items.values())
-    assert inst.model_items[app.ALL_MODEL_KEYS[1]].title.startswith("✅")
-
-
-def test_cycle_model_in_english_mode_cycles_qwen_choice():
-    inst = _app("en")
-    inst._set_model = MagicMock()
-    inst._cycle_model()
-    inst._set_model.assert_called_once_with(app.ALL_MODEL_KEYS[0])   # 1.7B -> 0.6B
-
-
